@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Glint brand -->
+    <color name="glint_bg">#0B0B0E</color>
+    <color name="glint_text">#EFEDE6</color>
+    <color name="glint_dim">#8C8C93</color>
+    <color name="ic_launcher_background">#0B0B0E</color>
+</resources>
