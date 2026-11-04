@@ -1,0 +1,241 @@
+package app.glint
+
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Bundle
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowInsets
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
+import kotlin.math.abs
+
+/**
+ * First-launch tour: five short pages with live illustrations, then on to permissions.
+ * Swipe or tap Next; Skip jumps straight to the end. Can be replayed from the home screen.
+ */
+class WalkthroughActivity : Page() {
+
+    private data class Step(val title: String, val body: String, val art: () -> View)
+
+    private lateinit var stage: FrameLayout
+    private lateinit var dots: LinearLayout
+    private lateinit var next: TextView
+    private lateinit var skip: TextView
+    private var index = 0
+    private var backCallback: Any? = null
+    private val replay get() = intent.getBooleanExtra("replay", false)
+
+    private val steps by lazy {
+        listOf(
+            Step("A glint at the edge.",
+                "Glint lights a thin sliver of your screen edge when an app you care about has something new. No banners, no sounds: just light.",
+            ) { phone(listOf(demo(0, 0.28f, 0.36f, 7, "Breathe"))) },
+            Step("Every app, its own light.",
+                "Give each app a colour, an edge and an effect, so you know who it is before you look. Put several apps in a group to share one glow.",
+            ) {
+                phone(listOf(
+                    demo(0, 0.2f, 0.3f, 7, "Wave"),
+                    demo(1, 0.55f, 0.28f, 1, "Comet"),
+                    demo(2, 0.5f, 0.35f, 3, "Pulse")
+                ))
+            },
+            Step("Swipe in to read. Reply right there.",
+                "Swipe a glow inward, or tap it, and the messages open beside it. Reply, mark as read or clear them without leaving what you're doing.",
+            ) { panelArt() },
+            Step("Even on the lock screen.",
+                "Glint can show its own dark screen with the time and your glows, and wake the screen dimly when something arrives.",
+            ) { phone(listOf(demo(1, 0.3f, 0.4f, 9, "Neon")), lock = true) },
+            Step("Free and private.",
+                "Every feature is open, with no ads and no accounts. Glint has no internet permission, so your notifications never leave your phone.",
+            ) { phone(listOf(demo(0, 0.15f, 0.7f, 7, "Prism"), demo(1, 0.15f, 0.7f, 10, "Aurora"))) }
+        )
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(C.BG) }
+        val side = dp(24)
+
+        // top bar: wordmark + Skip
+        val top = ui.hbox().apply { setPadding(side, dp(14), side, 0) }
+        top.addView(ui.wordmark(26f), lin(0, WRAP, 1f))
+        skip = ui.text(tr("Skip"), 14.5f, C.DIM, F.medium).apply {
+            setPadding(dp(12), dp(8), 0, dp(8))
+            setOnClickListener { finishTour() }
+        }
+        top.addView(skip)
+        root.addView(top)
+
+        stage = FrameLayout(this)
+        root.addView(stage, lin(MATCH, 0, 1f))
+
+        // bottom: dots + Next
+        val bottom = ui.vbox().apply { setPadding(side, dp(8), side, dp(20)) }
+        dots = ui.hbox().apply { gravity = Gravity.CENTER }
+        bottom.addView(dots, lin(MATCH, WRAP, bottom = dp(18)))
+        next = ui.button("Next", iconRes = R.drawable.lc_chevrons_right) { go(index + 1) }
+        bottom.addView(next)
+        root.addView(bottom)
+
+        root.setOnApplyWindowInsetsListener { v, ins ->
+            val t: Int; val b: Int
+            if (Build.VERSION.SDK_INT >= 30) {
+                val i = ins.getInsets(WindowInsets.Type.systemBars()); t = i.top; b = i.bottom
+            } else {
+                @Suppress("DEPRECATION") run { t = ins.systemWindowInsetTop; b = ins.systemWindowInsetBottom }
+            }
+            v.setPadding(0, t, 0, b)
+            ins
+        }
+        setContentView(root)
+        swipes(stage)
+        show(0, 0)
+        if (Build.VERSION.SDK_INT >= 33) {
+            val cb = OnBackInvokedCallback { back() }
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb)
+            backCallback = cb
+        }
+    }
+
+    override fun onDestroy() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            (backCallback as? OnBackInvokedCallback)?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
+        }
+        backCallback = null
+        super.onDestroy()
+    }
+
+    private fun back() {
+        if (index > 0) go(index - 1) else finishTour()
+    }
+
+    @SuppressLint("GestureBackNavigation")
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        back()
+    }
+
+    private fun go(i: Int) {
+        if (i >= steps.size) { finishTour(); return }
+        if (i < 0 || i == index) return
+        val dir = if (i > index) 1 else -1
+        index = i
+        show(i, dir)
+    }
+
+    /** Swaps the page with a short slide-and-fade in the direction of travel. */
+    private fun show(i: Int, dir: Int) {
+        val s = steps[i]
+        val page = ui.vbox().apply { gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(28), dp(8), dp(28), 0) }
+        page.addView(s.art(), lin(MATCH, 0, 1f))
+        page.addView(ui.display(s.title, 40f).apply { gravity = Gravity.CENTER }, lin(top = dp(20)))
+        page.addView(ui.dim(s.body, 15f).apply { gravity = Gravity.CENTER }, lin(top = dp(12), bottom = dp(8)))
+
+        val old = if (stage.childCount > 0) stage.getChildAt(0) else null
+        stage.addView(page, FrameLayout.LayoutParams(MATCH, MATCH))
+        if (old != null && dir != 0) {
+            val w = stage.width.toFloat().coerceAtLeast(1f)
+            page.translationX = w * 0.25f * dir; page.alpha = 0f
+            page.animate().translationX(0f).alpha(1f).setDuration(260).start()
+            old.animate().translationX(-w * 0.25f * dir).alpha(0f).setDuration(200)
+                .withEndAction { stage.removeView(old) }.start()
+        } else if (old != null) stage.removeView(old)
+
+        dots.removeAllViews()
+        for (k in steps.indices) {
+            val on = k == i
+            dots.addView(View(this).apply {
+                background = GradientDrawable().apply { cornerRadius = dpf(4f); setColor(if (on) C.TEXT else C.LINE_STRONG) }
+            }, lin(dp(if (on) 22 else 8), dp(8), start = dp(4), end = dp(4)))
+        }
+        val last = i == steps.lastIndex
+        next.text = tr(if (last) (if (replay) "Done" else "Get started") else "Next")
+        skip.visibility = if (last) View.INVISIBLE else View.VISIBLE
+    }
+
+    private fun finishTour() {
+        Prefs.seenWalkthrough = true
+        if (!replay && !GlowController.ready()) startActivity(Intent(this, PermissionsActivity::class.java))
+        finish()
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun swipes(v: View) {
+        var x0 = 0f; var y0 = 0f
+        v.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { x0 = e.x; y0 = e.y }
+                MotionEvent.ACTION_UP -> {
+                    val dx = e.x - x0; val dy = e.y - y0
+                    if (abs(dx) > dp(60) && abs(dx) > abs(dy)) go(if (dx < 0) index + 1 else index - 1)
+                }
+            }
+            true
+        }
+    }
+
+    // ---------------------------------------------------------------- illustrations
+
+    private fun demo(edge: Int, pos: Float, len: Float, colour: Int, anim: String) = Glow(
+        id = "demo-$edge-$colour", label = "", pkgs = mutableListOf(), edge = edge,
+        position = pos, length = len, thickness = 6, bloom = 22,
+        color = GlowPalette.swatches[colour], animation = anim
+    )
+
+    private fun phone(glows: List<Glow>, lock: Boolean = false): View {
+        val holder = FrameLayout(this)
+        val ph = PhoneView(this).apply { this.glows = glows; lockScreen = lock }
+        val w = (resources.displayMetrics.widthPixels * 0.42f).toInt()
+        holder.addView(ph, FrameLayout.LayoutParams(w, (w * 2f).toInt(), Gravity.CENTER))
+        return holder
+    }
+
+    /** A phone with the side panel open beside its glow, showing a short chat with Reply / Mark read. */
+    private fun panelArt(): View {
+        val holder = FrameLayout(this)
+        val w = (resources.displayMetrics.widthPixels * 0.42f).toInt()
+        val ph = PhoneView(this).apply { glows = listOf(demo(0, 0.3f, 0.3f, 7, "Breathe")) }
+        holder.addView(ph, FrameLayout.LayoutParams(w, (w * 2f).toInt(), Gravity.CENTER))
+
+        val card = ui.vbox().apply {
+            background = GradientDrawable().apply {
+                cornerRadius = dpf(20f); setColor(0xF51A1A1F.toInt())
+                setStroke(dp(1), 0x6622D3C5)
+            }
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            elevation = dpf(10f)
+        }
+        card.addView(ui.text("Amina", 16f, C.TEXT, F.display))
+        val thread = ui.hbox().apply { gravity = Gravity.TOP; setPadding(0, dp(6), 0, 0) }
+        thread.addView(View(this).apply {
+            background = GradientDrawable().apply { cornerRadius = dpf(2f); setColor(0x9922D3C5.toInt()) }
+        }, lin(dp(2), MATCH, end = dp(8)))
+        val lines = ui.vbox()
+        for ((k, t) in listOf(tr("Are you coming tonight?"), tr("Bring the speaker 🎶")).withIndex())
+            lines.addView(ui.text(t, 12.5f, if (k == 1) 0xFFE2E2E8.toInt() else 0xFFB4B4BC.toInt()).apply {
+                maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(0, if (k == 0) 0 else dp(3), 0, 0)
+            })
+        thread.addView(lines, lin(0, WRAP, 1f))
+        card.addView(thread)
+        val chips = ui.hbox().apply { setPadding(0, dp(10), 0, 0) }
+        chips.addView(ui.chipButton("Reply", R.drawable.lc_reply) {}, lin(WRAP, WRAP, end = dp(6)))
+        chips.addView(ui.chipButton("Mark read", R.drawable.lc_check_check) {})
+        card.addView(chips)
+        val cw = (resources.displayMetrics.widthPixels * 0.62f).toInt()
+        holder.addView(card, FrameLayout.LayoutParams(cw, WRAP, Gravity.CENTER_VERTICAL or Gravity.START).apply {
+            leftMargin = ((resources.displayMetrics.widthPixels - dp(56)) / 2 - w / 2) - dp(6)
+            topMargin = -dp(30)
+        })
+        return holder
+    }
+
+    private fun dpf(v: Float) = (this as android.content.Context).dpf(v)
+}

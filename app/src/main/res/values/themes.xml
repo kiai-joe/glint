@@ -1,12 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.EdgeLite" parent="Theme.Material3.Dark.NoActionBar">
-        <item name="android:windowBackground">@color/bg</item>
-        <item name="colorSurface">@color/surface</item>
-        <item name="colorOnSurface">@color/text_main</item>
-        <item name="colorPrimary">@color/accent</item>
-        <item name="colorOnPrimary">#100C0A</item>
-        <item name="android:statusBarColor">@color/bg</item>
-        <item name="android:navigationBarColor">@color/bg</item>
+    <style name="Theme.Glint.Base" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/glint_bg</item>
+        <item name="android:colorBackground">@color/glint_bg</item>
+        <item name="android:colorAccent">@color/glint_text</item>
+        <item name="android:colorPrimary">@color/glint_bg</item>
+        <item name="android:colorPrimaryDark">@color/glint_bg</item>
+        <item name="android:textColorPrimary">@color/glint_text</item>
+        <item name="android:textColorSecondary">@color/glint_dim</item>
+        <item name="android:textColorHint">@color/glint_dim</item>
+        <item name="android:textCursorDrawable">@null</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+    <style name="Theme.Glint" parent="Theme.Glint.Base" />
+
+    <style name="Theme.Glint.Lock" parent="Theme.Glint">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowFullscreen">true</item>
     </style>
 </resources>

@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "EdgeLite"
+rootProject.name = "Glint"
 include(":app")

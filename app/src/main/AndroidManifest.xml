@@ -1,9 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- The glow, the peek panel and bubbles draw over other apps. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Optional: keeps glows on time on phones that freeze background apps. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Wake the screen dimly for new notifications (optional setting). -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Reconnect the notification reader after the phone restarts. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Lock screen glow: a silent full-screen notification is the reliable way past the lock screen. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- "Quiet while using": only used to see which app is in front. Granted by the user in Settings. -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+    <!-- No INTERNET permission: nothing ever leaves the phone. -->
 
     <queries>
         <intent>
@@ -15,29 +29,78 @@
     <application
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
-        android:roundIcon="@mipmap/ic_launcher"
-        android:theme="@style/Theme.EdgeLite"
-        android:allowBackup="false">
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:theme="@style/Theme.Glint"
+        android:allowBackup="false"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:supportsRtl="true">
 
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
 
-        <activity android:name=".EditActivity" android:exported="false" />
         <activity android:name=".PermissionsActivity" android:exported="false" />
+        <activity android:name=".WalkthroughActivity" android:exported="false" />
+        <activity android:name=".PickerActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".EditActivity" android:exported="false" />
+        <activity android:name=".GroupActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".QuietActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+
+        <!-- Glint's own dark screen over the lock screen, also used to wake the screen dimly. -->
+        <activity
+            android:name=".LockActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Glint.Lock"
+            android:launchMode="singleTask"
+            android:taskAffinity="app.glint.lock"
+            android:excludeFromRecents="true"
+            android:showWhenLocked="true"
+            android:noHistory="false"
+            tools:targetApi="27" />
 
         <service
             android:name=".EdgeListener"
+            android:label="@string/listener_label"
             android:exported="false"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
+        </service>
+
+        <!-- Checks every ~15 minutes that the notification reader is still connected. -->
+        <service
+            android:name=".KeeperJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- After a restart or an update: reconnect the notification reader. -->
+        <receiver android:name=".KeeperBoot" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Only so glows can be drawn above the lock screen. Reads nothing on screen. -->
+        <service
+            android:name=".GlintAccess"
+            android:label="@string/access_label"
+            android:exported="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/glint_access" />
         </service>
     </application>
 </manifest>
