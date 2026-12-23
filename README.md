@@ -9,6 +9,14 @@ can open, read, reply to, and clear when you are ready.
 Glint is built with Kotlin and the Android framework. It has no internet permission, no accounts,
 no ads, and no analytics. Notification data stays on the device.
 
+## Screenshots
+
+| Glows | Edit a glow |
+| :---: | :---: |
+| <img src="docs/screenshots/glows.png" alt="Glows tab" width="300"> | <img src="docs/screenshots/glow-edit.png" alt="Editing a glow" width="300"> |
+| **Corners** | **Settings** |
+| <img src="docs/screenshots/corners.png" alt="Corners tab" width="300"> | <img src="docs/screenshots/settings.png" alt="Settings tab" width="300"> |
+
 ## Features
 
 - **Edge glows per app or group** — choose the edge, position, length, thickness, bloom, colour, and

@@ -149,32 +149,46 @@ class MainActivity : Page() {
         showTab(CornerPrefs.tab)
     }
 
-    /** The floating bar at the bottom: Glows, Corners, Settings. */
+    /**
+     * The floating bar at the bottom: a compact pill centred above the screen's edge, icons only.
+     * The chosen tab widens to show its name beside its icon; the change animates.
+     */
     private fun tabBar(): View {
         val bar = ui.hbox().apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(6), dp(6), dp(6), dp(6))
             background = GradientDrawable().apply { cornerRadius = dpf(34f); setColor(C.SURFACE_HI); setStroke(dp(1), C.LINE_STRONG) }
             elevation = dpf(10f)
+            layoutTransition = android.animation.LayoutTransition().apply {
+                enableTransitionType(android.animation.LayoutTransition.CHANGING)
+                setDuration(180L)
+            }
         }
         val names = listOf("Glows" to R.drawable.lc_sparkles, "Corners" to R.drawable.lc_scan, "Settings" to R.drawable.lc_settings)
         names.forEachIndexed { i, (label, icon) ->
-            val item = ui.vbox().apply {
+            val item = ui.hbox().apply {
                 gravity = Gravity.CENTER
-                minimumHeight = dp(54)
-                setPadding(0, dp(6), 0, dp(6))
-                addView(ui.lucide(icon, 20, C.DIM).apply { tag = "icon" })
-                addView(ui.text(tr(label), 12f, C.DIM, F.medium).apply {
-                    tag = "label"; setPadding(0, dp(3), 0, 0); gravity = Gravity.CENTER; maxLines = 1
-                }, lin(MATCH, WRAP))
-                setOnClickListener { showTab(i) }
-                contentDescription = tr(label)
+                minimumWidth = dp(56)
+                minimumHeight = dp(52)
+                setPadding(dp(16), 0, dp(16), 0)
+                addView(ui.lucide(icon, 22, C.DIM).apply { tag = "icon" })
+                addView(ui.text(tr(label), 14f, C.ACCENT, F.semibold).apply {
+                    tag = "label"; maxLines = 1; setPadding(dp(8), 0, 0, 0); visibility = View.GONE
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                })
+                layoutTransition = android.animation.LayoutTransition().apply { setDuration(180L) }
+                setOnClickListener { if (CornerPrefs.tab != i) Haptics.click(this@MainActivity); showTab(i) }
                 isClickable = true
             }
             tabButtons.add(item)
-            bar.addView(item, lin(0, WRAP, 1f))
+            bar.addView(item, lin(WRAP, WRAP, start = if (i == 0) 0 else dp(4)))
         }
-        return bar
+        // centred, not stretched across the screen
+        return android.widget.FrameLayout(this).apply {
+            setPadding(0, dp(4), 0, dp(4))
+            clipToPadding = false; clipChildren = false
+            addView(bar, android.widget.FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER_HORIZONTAL))
+        }
     }
 
     private fun showTab(i: Int) {
@@ -191,8 +205,11 @@ class MainActivity : Page() {
             item.background = if (on) GradientDrawable().apply { cornerRadius = dpf(28f); setColor(0x29F6C66E) } else null
             val tint = if (on) C.ACCENT else C.DIM
             (item.findViewWithTag<View>("icon") as? android.widget.ImageView)?.setColorFilter(tint)
-            item.findViewWithTag<TextView>("label")?.apply { setTextColor(tint); typeface = if (on) F.semibold else F.medium }
+            item.findViewWithTag<TextView>("label")?.visibility = if (on) View.VISIBLE else View.GONE
             item.isSelected = on
+            val name = item.findViewWithTag<TextView>("label")?.text ?: ""
+            item.contentDescription = trf("%1\$s, tab %2\$d of %3\$d", name, k + 1, tabButtons.size) +
+                if (on) ", " + tr("selected") else ""
         }
         when (tab) {
             1 -> {
