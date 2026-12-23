@@ -142,7 +142,14 @@ Run the unit tests and lint:
 ```
 
 GitHub Actions runs the same checks plus `assembleDebug` on every push and pull request
-(`.github/workflows/ci.yml`).
+(`.github/workflows/ci.yml`). Each run uploads the debug APK, test reports, and lint reports as
+workflow artifacts, and writes the commit changes into the run summary.
+
+On pushes to `main` and on tags matching `v*`, the workflow also builds a signed release APK and
+publishes a GitHub Release containing the APK and a generated changelog. A push to `main` creates a
+pre-release tag `v<versionName>-<shortsha>`; pushing a version tag such as `v1.2.0` creates the
+stable release. Signing uses the repository secrets `KEYSTORE_BASE64` (base64-encoded keystore),
+`KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD`.
 
 Build a minified release APK:
 
