@@ -1,8 +1,10 @@
 package app.glint
 
+import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BackupTest {
@@ -25,8 +27,16 @@ class BackupTest {
     }
 
     @Test
-    fun rejectsEmptyGlows() {
-        assertNull(Backup.parse(backup()))
+    fun acceptsEmptyGlows() {
+        val parsed = Backup.parse(backup())
+        assertNotNull(parsed)
+        assertTrue(parsed!!.glows.isEmpty())
+    }
+
+    @Test
+    fun rejectsFutureBackupFormatVersion() {
+        val text = """{"format":"glint-backup","version":2,"glows":[],"settings":{}}"""
+        assertNull(Backup.parse(text))
     }
 
     @Test
@@ -71,6 +81,61 @@ class BackupTest {
         assertNull(Backup.parse(backup(g, settings = """{"language":"fr"}""")))
         assertNull(Backup.parse(backup(g, settings = """{"wake":"yes"}""")))
         assertNull(Backup.parse(backup(g, settings = """{"quiet_apps":[" "]}""")))
+        assertNull(Backup.parse(backup(g, settings = """{"quiet_start":1440}""")))
+        assertNull(Backup.parse(backup(g, settings = """{"quiet_end":-1}""")))
+        assertNull(Backup.parse(backup(g, settings = """{"haptic_level":3}""")))
+        assertNull(Backup.parse(backup(g, settings = """{"last_brightness":101}""")))
+        assertNull(Backup.parse(backup(g, settings = """{"tab":3}""")))
+        assertNotNull(Backup.parse(backup(g, settings = """{"tab":2}""")))
+    }
+
+    @Test
+    fun schemaCoversEveryUserSetting() {
+        val expected = Prefs.BACKUP_KEYS + CornerPrefs.BACKUP_KEYS
+        assertEquals(expected, Backup.KINDS.keys)
+        for (k in expected) assertNotNull("no backup kind for $k", Backup.kindOf(k))
+    }
+
+    @Test
+    fun snapshotRoundTripsEverySetting() {
+        val corners = JSONArray(Corners.IDS.map { Corners.Corner.defaults(it).toJson() }).toString()
+        val values = LinkedHashMap<String, Any>()
+        for (k in Prefs.BACKUP_KEYS + CornerPrefs.BACKUP_KEYS) {
+            values[k] = when (Backup.kindOf(k)) {
+                "b" -> true
+                "s" -> when (k) {
+                    "corners" -> corners
+                    "language" -> "sw"
+                    "reply_templates" -> "On my way\nLater"
+                    else -> "value"
+                }
+                "set" -> setOf("com.example.one", "com.example.two")
+                else -> when (k) {
+                    "wake_bri" -> 42
+                    "stay_on" -> 30
+                    "quiet_start" -> 1320
+                    "quiet_end" -> 420
+                    "hint_color" -> 2
+                    "hint_alpha" -> 70
+                    "tab" -> 2
+                    "haptic_level" -> 2
+                    else -> 1
+                }
+            }
+        }
+        // dynamic corner toggle-back levels and ignored internal keys
+        values["last_brightness"] = 55
+        values["last_media"] = 0
+        values["last_quiet"] = -1
+        values["paused_until"] = 123L
+        values["onboarded"] = true
+
+        val json = Backup.snapshot(emptyList(), values, "1.1.2", "2026-01-01T00:00:00+0000")
+        val parsed = Backup.parse(json)
+        assertNotNull(parsed)
+        assertTrue(parsed!!.glows.isEmpty())
+        val expected = values.filterKeys { it in Prefs.BACKUP_KEYS || it in CornerPrefs.BACKUP_KEYS || it.startsWith("last_") }
+        assertEquals(expected, parsed.settings)
     }
 
     @Test
@@ -78,12 +143,16 @@ class BackupTest {
         val parsed = Backup.parse(
             backup(
                 glow("com.a", listOf("com.a")),
-                settings = """{"wake_bri":10,"language":"sw","quiet_apps":["com.b"]}"""
+                settings = """{"wake_bri":10,"language":"sw","quiet_apps":["com.b"],"quiet_hours":true,"quiet_start":1320,"quiet_end":420,"priority_only":true}"""
             )
         )
         assertNotNull(parsed)
         assertEquals(10, parsed!!.settings["wake_bri"])
         assertEquals("sw", parsed.settings["language"])
         assertEquals(setOf("com.b"), parsed.settings["quiet_apps"])
+        assertEquals(true, parsed.settings["quiet_hours"])
+        assertEquals(1320, parsed.settings["quiet_start"])
+        assertEquals(420, parsed.settings["quiet_end"])
+        assertEquals(true, parsed.settings["priority_only"])
     }
 }

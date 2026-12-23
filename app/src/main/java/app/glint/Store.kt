@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.drawable.Drawable
+import android.os.Handler
+import android.os.Looper
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -25,15 +27,26 @@ data class Glow(
     var bloom: Int = 22,
     var color: Int = GlowPalette.swatches[0],
     var animation: String = "Breathe",
-    var enabled: Boolean = true
+    var enabled: Boolean = true,
+    var priority: Boolean = false,
+    /** Only glow for messages from starred contacts. */
+    var starredOnly: Boolean = false,
+    /** Drop messages that look like one-time codes or verification texts. */
+    var skipOtp: Boolean = false,
+    /** Messages containing any of these words never glow. */
+    var muted: MutableList<String> = mutableListOf()
 ) {
     fun edgeName(): String = tr(EDGES[edge.coerceIn(0, 3)].lowercase() + " edge")
+
+    fun filter() = Rules.Filter(starredOnly, skipOtp, muted)
 
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("label", label).put("pkgs", JSONArray(pkgs)).put("group", group)
         .put("edge", edge).put("position", position.toDouble()).put("length", length.toDouble())
         .put("thickness", thickness).put("bloom", bloom).put("color", color)
-        .put("animation", animation).put("enabled", enabled)
+        .put("animation", animation).put("enabled", enabled).put("priority", priority)
+        .put("starred_only", starredOnly).put("skip_otp", skipOtp)
+        .put("muted", JSONArray(muted))
 
     companion object {
         val EDGES = listOf("Left", "Right", "Top", "Bottom")
@@ -69,7 +82,17 @@ data class Glow(
                 bloom = o.optInt("bloom", 22).coerceIn(0, 40),
                 color = GlowPalette.upgrade(o.optInt("color", GlowPalette.swatches[0])),
                 animation = o.optString("animation", "Breathe").let { if (it in Anims.ALL) it else "Breathe" },
-                enabled = o.optBoolean("enabled", true)
+                enabled = o.optBoolean("enabled", true),
+                priority = o.optBoolean("priority", false),
+                starredOnly = o.optBoolean("starred_only", false),
+                skipOtp = o.optBoolean("skip_otp", false),
+                muted = mutableListOf<String>().apply {
+                    val m = o.optJSONArray("muted")
+                    if (m != null) for (i in 0 until m.length()) {
+                        val w = m.optString(i, "").trim()
+                        if (w.isNotEmpty()) add(w)
+                    }
+                }
             )
         }
     }
@@ -107,6 +130,50 @@ object Prefs {
         get() = sp.getStringSet("quiet_apps", emptySet())?.toSet() ?: emptySet()
         set(v) = sp.edit().putStringSet("quiet_apps", HashSet(v)).apply()
 
+    var quietHours: Boolean get() = b("quiet_hours", false); set(v) = pb("quiet_hours", v)
+    var quietStart: Int get() = i("quiet_start", Rules.DEFAULT_START); set(v) = pi("quiet_start", v)
+    var quietEnd: Int get() = i("quiet_end", Rules.DEFAULT_END); set(v) = pi("quiet_end", v)
+    var wakeOnlyPriority: Boolean get() = b("priority_only", false); set(v) = pb("priority_only", v)
+    /** Double-tapping a glow dismisses it without opening (single taps open slightly later). */
+    var doubleTap: Boolean get() = b("double_tap", true); set(v) = pb("double_tap", v)
+    /** Glows draw at half strength while quiet hours hold the screen. */
+    var nightDim: Boolean get() = b("night_dim", true); set(v) = pb("night_dim", v)
+    /** Keep an on-device log of what arrived. Off until the user turns it on. */
+    var historyOn: Boolean get() = b("history_on", false); set(v) = pb("history_on", v)
+    // display & accessibility
+    var reduceMotion: Boolean get() = b("reduce_motion", false); set(v) = pb("reduce_motion", v)
+    var highContrast: Boolean get() = b("high_contrast", false); set(v) = pb("high_contrast", v)
+    var wideTouch: Boolean get() = b("wide_touch", false); set(v) = pb("wide_touch", v)
+    var announce: Boolean get() = b("announce", true); set(v) = pb("announce", v)
+    /** 0 off, 1 light (the usual strengths), 2 strong. */
+    var hapticLevel: Int get() = i("haptic_level", 1).coerceIn(0, 2); set(v) = pi("haptic_level", v)
+    /** Paused from the Quick Settings tile: nothing lights, wakes or opens until resumed. */
+    var paused: Boolean get() = b("paused", false); set(v) = pb("paused", v)
+
+    /** Canned responses shown above the reply box, one per line. */
+    var replyTemplates: List<String>
+        get() = sp.getString("reply_templates", null)
+            ?.split('\n')?.map { it.trim() }?.filter { it.isNotEmpty() }
+            ?.take(5)?.takeIf { it.isNotEmpty() } ?: DEFAULT_TEMPLATES
+        set(v) = sp.edit().putString("reply_templates", v.filter { it.isNotBlank() }.take(5).joinToString("\n")).apply()
+
+    val DEFAULT_TEMPLATES = listOf("On my way", "Later", "👍")
+
+    /**
+     * Every persistent user setting that belongs in a backup. Internal/transient keys (glows,
+     * onboarding, migration flags, retry attempt, timed-pause end) are deliberately left out.
+     * BackupTest checks this list against Backup's schema so a new setting cannot be missed.
+     */
+    internal val BACKUP_KEYS = setOf(
+        "tap_open", "swipe_open", "open_arrival", "clear_read",
+        "language", "battery_saver", "follow_rotation", "clear_shade_reply",
+        "lock_glow", "wake", "wake_bri", "stay_on", "clock", "seen_walkthrough",
+        "quiet_apps", "quiet_hours", "quiet_start", "quiet_end",
+        "priority_only", "double_tap", "night_dim", "history_on",
+        "reduce_motion", "high_contrast", "wide_touch", "announce", "haptic_level",
+        "paused", "reply_templates"
+    )
+
     internal fun raw(): SharedPreferences = sp
 }
 
@@ -134,11 +201,32 @@ object Store {
         Prefs.raw().edit().putString("glows", old).apply()
     }
 
+    private val main = Handler(Looper.getMainLooper())
+    private var persistPending = false
+    private val persistTask = Runnable {
+        persistPending = false
+        commitPersist()
+    }
+
+    /** Debounced persist: rapid edits (sliders, toggles) coalesce into one write. */
     private fun persist() {
+        if (persistPending) return
+        persistPending = true
+        main.postDelayed(persistTask, 200L)
+    }
+
+    private fun commitPersist() {
         val arr = JSONArray()
         for (g in glows.values) arr.put(g.toJson())
         Prefs.raw().edit().putString("glows", arr.toString()).apply()
         listeners.toList().forEach { it() }
+    }
+
+    /** Immediate persist: used by restore/replaceAll where the UI must reflect the change now. */
+    fun persistNow() {
+        main.removeCallbacks(persistTask)
+        persistPending = false
+        commitPersist()
     }
 
     fun addListener(l: () -> Unit) { listeners.add(l) }
@@ -165,12 +253,16 @@ object Store {
         persist()
     }
 
-    /** Default spot for a newly added glow: right edge, stepping down so new glows don't stack. */
+    /** Default spot and colour for a newly added glow: right edge, stepping down so new glows don't stack. */
     private fun place(g: Glow) {
         val n = glows.size
         g.edge = 1
         g.position = listOf(0.16f, 0.42f, 0.68f, 0.92f)[n % 4]
-        g.color = GlowPalette.swatches[n % GlowPalette.swatches.size]
+        // a single-app glow starts in its app's own colour; groups and misses take the palette rotation
+        val rotation = GlowPalette.swatches[n % GlowPalette.swatches.size]
+        g.color = if (!g.group)
+            (g.pkgs.firstOrNull()?.let { Apps.iconColor(it) } ?: rotation)
+        else rotation
     }
 
     fun newApp(pkg: String): Glow {
@@ -185,6 +277,7 @@ object Store {
 
     /** Creates or updates a group. Member apps leave whatever glow they had before. */
     fun saveGroup(existingId: String?, name: String, pkgs: List<String>): Glow {
+        val fresh = existingId == null || get(existingId) == null
         val g = get(existingId) ?: Glow(
             id = "group:" + UUID.randomUUID().toString().take(8),
             label = name, pkgs = mutableListOf(), group = true
@@ -192,6 +285,10 @@ object Store {
         detach(pkgs, keep = g.id)
         g.label = name
         g.pkgs.clear(); g.pkgs.addAll(pkgs.distinct())
+        if (fresh) {
+            // a brand-new group takes the first member app's own colour, like single-app glows
+            g.color = g.pkgs.firstOrNull()?.let { Apps.iconColor(it) } ?: g.color
+        }
         save(g)
         return g
     }
@@ -214,11 +311,20 @@ object Apps {
 
     private lateinit var ctx: Context
     private val labels = HashMap<String, String>()
-    private val icons = HashMap<String, Drawable?>()
+    /** The most recently used icons; older ones are loaded again when needed. */
+    private val icons = object : LinkedHashMap<String, Drawable?>(32, 0.75f, true) {
+        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Drawable?>) = size > 64
+    }
+    /** Cache of dominant icon colour per package, so the pixel scan runs once per app. */
+    private val iconColors = HashMap<String, Int>()
 
     fun init(c: Context) {
         if (!::ctx.isInitialized) ctx = c.applicationContext
     }
+
+    /** Lets go of cached icons (Android is short of memory). Labels are small and stay. */
+    @Synchronized
+    fun trim() = icons.clear()
 
     @Synchronized
     fun label(pkg: String): String = labels.getOrPut(pkg) {
@@ -228,9 +334,16 @@ object Apps {
         }.getOrDefault(pkg)
     }
 
+    /**
+     * The app's icon as a fresh copy for one view. A Drawable keeps its own size and owner, so one
+     * shared instance drawn in several places ends up clipped or the wrong size in some of them.
+     */
     @Synchronized
-    fun icon(pkg: String): Drawable? = icons.getOrPut(pkg) {
-        runCatching { ctx.packageManager.getApplicationIcon(pkg) }.getOrNull()
+    fun icon(pkg: String): Drawable? {
+        val cached = icons.getOrPut(pkg) {
+            runCatching { ctx.packageManager.getApplicationIcon(pkg) }.getOrNull()
+        } ?: return null
+        return cached.constantState?.newDrawable(ctx.resources)?.mutate() ?: cached
     }
 
     /** Heavy: call off the main thread. */
@@ -247,4 +360,42 @@ object Apps {
 
     fun installed(pkg: String): Boolean =
         runCatching { ctx.packageManager.getApplicationInfo(pkg, 0); true }.getOrDefault(false)
+
+    /**
+     * The dominant colour of [pkg]'s launcher icon, mapped to the glow palette — used as the
+     * default glow colour so each new glow already looks like its app. Null when the icon is
+     * flat grey, missing, or unreadable; callers then fall back to the palette rotation.
+     */
+    @Synchronized
+    fun iconColor(pkg: String): Int? {
+        if (!::ctx.isInitialized) return null
+        val cached = iconColors[pkg]
+        if (cached != null) return cached
+        val d = icon(pkg) ?: return null
+        return runCatching {
+            val s = 24
+            val bmp = android.graphics.Bitmap.createBitmap(s, s, android.graphics.Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bmp)
+            d.setBounds(0, 0, s, s)
+            d.draw(canvas)
+            val votes = IntArray(GlowPalette.swatches.size)
+            val hsv = FloatArray(3)
+            for (y in 0 until s) for (x in 0 until s) {
+                val px = bmp.getPixel(x, y)
+                if (android.graphics.Color.alpha(px) < 200) continue
+                android.graphics.Color.colorToHSV(px, hsv)
+                // only saturated, visible pixels vote: greys, whites and blacks keep the palette default
+                if (hsv[1] < 0.25f || hsv[2] < 0.2f) continue
+                votes[GlowPalette.closestIndex(hsv[0], hsv[1], hsv[2])]++
+            }
+            val result = votes.indices.maxByOrNull { votes[it] }
+                ?.takeIf { votes[it] > 0 }
+                ?.let { GlowPalette.swatches[it] }
+            bmp.recycle()
+            result
+        }.getOrNull()?.let {
+            iconColors[pkg] = it
+            it
+        }
+    }
 }

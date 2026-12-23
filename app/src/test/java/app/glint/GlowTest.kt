@@ -30,4 +30,10 @@ class GlowTest {
         assertEquals(listOf("com.old"), g.pkgs)
         assertEquals(0.16f, g.position, 0f)
     }
+
+    @Test
+    fun readsPriorityFlag() {
+        val g = Glow.fromJson(JSONObject("""{"id":"com.a","label":"A","pkgs":["com.a"],"priority":true}"""))
+        assertEquals(true, g.priority)
+    }
 }

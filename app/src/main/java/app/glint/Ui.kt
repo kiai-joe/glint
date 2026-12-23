@@ -17,6 +17,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.text.TextUtils
 import android.text.Editable
 import android.text.InputType
 import android.text.SpannableString
@@ -27,6 +28,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
@@ -122,7 +125,7 @@ class Ui(val c: Context) {
 
     /** Icon sitting in a soft rounded square, used at the start of rows. */
     fun iconBox(res: Int, tint: Int = C.TEXT): View = FrameLayout(c).apply {
-        background = GradientDrawable().apply { cornerRadius = dpf(11f); setColor(C.SURFACE_HI) }
+        background = GradientDrawable().apply { cornerRadius = c.dpf(11f); setColor(C.SURFACE_HI) }
         addView(lucide(res, 18, tint), FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
         layoutParams = lin(dp(36), dp(36))
     }
@@ -143,7 +146,7 @@ class Ui(val c: Context) {
     fun chipButton(label: String, iconRes: Int? = null, onClick: () -> Unit): View = hbox().apply {
         setPadding(dp(if (iconRes != null) 10 else 14), dp(7), dp(14), dp(7))
         background = GradientDrawable().apply {
-            cornerRadius = dpf(20f); setColor(C.SURFACE); setStroke(dp(1), C.LINE_STRONG)
+            cornerRadius = c.dpf(20f); setColor(C.SURFACE); setStroke(dp(1), C.LINE_STRONG)
         }
         if (iconRes != null) addView(lucide(iconRes, 15).apply {
             (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6)
@@ -152,7 +155,7 @@ class Ui(val c: Context) {
         setOnClickListener { onClick() }
         foreground = android.graphics.drawable.RippleDrawable(
             android.content.res.ColorStateList.valueOf(0x1FFFFFFF), null,
-            GradientDrawable().apply { cornerRadius = dpf(20f); setColor(Color.WHITE) })
+            GradientDrawable().apply { cornerRadius = c.dpf(20f); setColor(Color.WHITE) })
         contentDescription = label
     }
 
@@ -205,6 +208,8 @@ class Ui(val c: Context) {
             d?.setBounds(0, 0, dp(18), dp(18))
             setCompoundDrawablesRelative(d, null, null, null)
             compoundDrawablePadding = dp(10)
+            // center icon+text together within the pill button
+            setTextAlignment(View.TEXT_ALIGNMENT_CENTER)
         }
         setOnClickListener { if (isEnabled) onClick() }
     }
@@ -270,7 +275,7 @@ class Ui(val c: Context) {
         setTextColor(C.TEXT)
         typeface = F.body
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-        background = GradientDrawable().apply { cornerRadius = dpf(16f); setColor(C.SURFACE) }
+        background = GradientDrawable().apply { cornerRadius = c.dpf(16f); setColor(C.SURFACE) }
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         isSingleLine = true
         setPadding(dp(16), dp(14), dp(16), dp(14))
@@ -284,7 +289,7 @@ class Ui(val c: Context) {
     /** Search box with a magnifier icon. */
     fun search(hint: String, onText: (String) -> Unit): View {
         val box = hbox().apply {
-            background = GradientDrawable().apply { cornerRadius = dpf(16f); setColor(C.SURFACE) }
+            background = GradientDrawable().apply { cornerRadius = c.dpf(16f); setColor(C.SURFACE) }
             setPadding(dp(14), 0, dp(4), 0)
         }
         box.addView(lucide(R.drawable.lc_search, 18, C.DIM))
@@ -296,8 +301,8 @@ class Ui(val c: Context) {
         return box
     }
 
-    /** Round back button, with an optional action on the right. */
-    fun back(a: Activity, trailing: View? = null): View {
+    /** Round back button, the page heading right after it, and an optional action on the right. */
+    fun back(a: Activity, trailing: View? = null, title: CharSequence? = null, size: Float = 32f): View {
         val r = hbox().apply { setPadding(0, dp(8), 0, dp(8)) }
         val b = FrameLayout(c).apply {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(C.SURFACE) }
@@ -307,7 +312,12 @@ class Ui(val c: Context) {
         }
         pressable(b)
         r.addView(b, lin(dp(42), dp(42)))
-        r.addView(View(c), lin(0, 1, 1f))
+        if (title != null) {
+            r.addView(display(title, size).apply {
+                maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+                setPadding(dp(14), 0, dp(8), 0)
+            }, lin(0, WRAP, 1f))
+        } else r.addView(View(c), lin(0, 1, 1f))
         if (trailing != null) r.addView(trailing)
         return r
     }
@@ -339,16 +349,34 @@ class Toggle(c: Context) : View(c) {
     var checked = false
         private set
     var onChange: ((Boolean) -> Unit)? = null
+    /** Row title for screen readers; the on/off state is appended automatically. */
+    var desc: String? = null
     private var pos = 0f
     private var animator: ValueAnimator? = null
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rf = RectF()
 
+    private fun stateText(): String = tr(if (checked) "on" else "off")
+
+    private fun described(d: String): String =
+        if (Build.VERSION.SDK_INT >= 30) d else "$d, ${stateText()}"
+
+    private fun updateA11y(sendEvent: Boolean) {
+        val d = desc ?: return
+        contentDescription = described(d)
+        if (Build.VERSION.SDK_INT >= 30) stateDescription = stateText()
+        if (sendEvent) sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_CLICKED)
+    }
+
     init {
         isClickable = true
+        isFocusable = true
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
         setOnClickListener {
             checked = !checked
+            updateA11y(sendEvent = true)
             slideTo(if (checked) 1f else 0f)
+            Haptics.click(context)
             onChange?.invoke(checked)
         }
     }
@@ -358,7 +386,21 @@ class Toggle(c: Context) : View(c) {
         animator?.cancel(); animator = null
         checked = v
         pos = if (v) 1f else 0f
+        updateA11y(sendEvent = false)
         invalidate()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        info.className = "android.widget.Switch"
+        info.isCheckable = true
+        info.isChecked = checked
+        info.isClickable = true
+        info.isFocusable = true
+        desc?.let { info.contentDescription = described(it) }
+        if (Build.VERSION.SDK_INT >= 30) info.stateDescription = stateText()
+        if (isClickable) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK)
     }
 
     private fun slideTo(to: Float) {
@@ -371,17 +413,20 @@ class Toggle(c: Context) : View(c) {
         }
     }
 
-    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(context.dp(54), context.dp(32))
+    // 48dp touch target; the visible pill stays 32dp high inside it.
+    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(context.dp(54), context.dp(48))
 
     override fun onDraw(cv: Canvas) {
-        val w = width.toFloat(); val h = height.toFloat()
-        rf.set(0f, 0f, w, h)
+        val w = width.toFloat()
+        val h = context.dp(32).toFloat()
+        val top = (height - h) / 2f
+        rf.set(0f, top, w, top + h)
         p.color = blend(C.TRACK_OFF, C.TEXT, pos)
         cv.drawRoundRect(rf, h / 2, h / 2, p)
         val r = h / 2 - context.dpf(4f)
         val cx = h / 2 + (w - h) * pos
         p.color = blend(C.KNOB_OFF, C.INK, pos)
-        cv.drawCircle(cx, h / 2, r, p)
+        cv.drawCircle(cx, top + h / 2, r, p)
     }
 
     companion object {
@@ -423,13 +468,24 @@ class Slider(c: Context, val min: Int, val max: Int, initial: Int) : View(c) {
         private set
     var onChange: ((Int) -> Unit)? = null
     var onRelease: ((Int) -> Unit)? = null
+    /** Spoken label for screen readers, e.g. "Brightness". */
+    var desc: String? = null
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val pad get() = context.dpf(18f)
 
-    fun showValue(v: Int) { value = v.coerceIn(min, max); invalidate() }
+    init {
+        isFocusable = true
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+    }
+
+    fun showValue(v: Int) {
+        value = v.coerceIn(min, max)
+        invalidate()
+        if (isShown) sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_SELECTED)
+    }
 
     override fun onMeasure(w: Int, h: Int) =
-        setMeasuredDimension(MeasureSpec.getSize(w), context.dp(40))
+        setMeasuredDimension(MeasureSpec.getSize(w), context.dp(48))
 
     override fun onDraw(cv: Canvas) {
         val y = height / 2f
@@ -440,6 +496,47 @@ class Slider(c: Context, val min: Int, val max: Int, initial: Int) : View(c) {
         p.color = C.TRACK_OFF; cv.drawLine(x0, y, x1, y, p)
         p.color = C.TEXT; cv.drawLine(x0, y, x, y, p)
         cv.drawCircle(x, y, context.dpf(11f), p)
+    }
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        info.className = "android.widget.SeekBar"
+        info.isEnabled = isEnabled
+        if (desc != null) info.contentDescription = desc
+        @Suppress("DEPRECATION")
+        info.rangeInfo = AccessibilityNodeInfo.RangeInfo.obtain(
+            AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT, min.toFloat(), max.toFloat(), value.toFloat()
+        )
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS)
+    }
+
+    private fun stepValue(): Int = maxOf(1, (max - min) / 20)
+
+    private fun setFromAccessibility(v: Int) {
+        val nv = v.coerceIn(min, max)
+        if (nv == value) return
+        value = nv
+        invalidate()
+        Haptics.tick(context, always = true)
+        onChange?.invoke(nv)
+        onRelease?.invoke(nv)
+        sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_SELECTED)
+    }
+
+    override fun performAccessibilityAction(action: Int, args: Bundle?): Boolean {
+        when (action) {
+            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> { setFromAccessibility(value + stepValue()); return true }
+            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> { setFromAccessibility(value - stepValue()); return true }
+            AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id -> {
+                args?.getFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE)?.let {
+                    setFromAccessibility(Math.round(it))
+                    return true
+                }
+            }
+        }
+        return super.performAccessibilityAction(action, args)
     }
 
     override fun performClick(): Boolean = super.performClick()
@@ -463,7 +560,7 @@ class Slider(c: Context, val min: Int, val max: Int, initial: Int) : View(c) {
         }
         val f = ((e.x - pad) / (width - 2 * pad)).coerceIn(0f, 1f)
         val v = min + Math.round(f * (max - min))
-        if (v != value) { value = v; invalidate(); onChange?.invoke(v) }
+        if (v != value) { value = v; invalidate(); Haptics.tick(context, always = true); onChange?.invoke(v) }
         return true
     }
 }
@@ -483,6 +580,7 @@ class PhoneView(c: Context, var interactive: Boolean = false) : View(c) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rf = RectF()
     private val clip = Path()
+    private val slots = HashMap<String, GlowPainter.Slot>()
     private var grabEdge = -1
     private var bodyShader: Shader? = null
     private var scale = 1f
@@ -494,6 +592,7 @@ class PhoneView(c: Context, var interactive: Boolean = false) : View(c) {
         scale = (h - context.dpf(2.8f)) / ScreenSize.portrait(context).second
     }
 
+    @SuppressLint("DrawAllocation")
     override fun onDraw(cv: Canvas) {
         val sw = context.dpf(1.4f)
         rf.set(sw, sw, width - sw, height - sw)
@@ -504,7 +603,7 @@ class PhoneView(c: Context, var interactive: Boolean = false) : View(c) {
         cv.drawRoundRect(rf, radius, radius, p)
         p.shader = null
         if (lockScreen) {
-            clockP.typeface = F.display; clockP.color = C.TEXT; clockP.textSize = width * 0.24f
+            clockP.typeface = F.light; clockP.color = C.TEXT; clockP.textSize = width * 0.24f
             cv.drawText("19:42", width / 2f, height * 0.3f, clockP)
             clockP.typeface = F.body; clockP.color = C.DIM; clockP.textSize = width * 0.07f
             // the date only changes once a day
@@ -524,11 +623,12 @@ class PhoneView(c: Context, var interactive: Boolean = false) : View(c) {
             val len = g.length * primary
             val start = (if (vertical) rf.top else rf.left) + g.position * (primary - len)
             val edgeLine = when (g.edge) { 0 -> rf.left; 1 -> rf.right; 2 -> rf.top; else -> rf.bottom }
+            val slot = slots.getOrPut(g.id) { GlowPainter.Slot() }
             GlowPainter.draw(
                 cv, g.edge, edgeLine, start, len,
                 maxOf(context.dpf(2f), context.dpf(g.thickness.toFloat()) * scale * 1.6f),
                 maxOf(context.dpf(4f), context.dpf(g.bloom.toFloat()) * scale * 1.6f),
-                g.color, g.animation, t, 1f, 14
+                g.color, g.animation, t, 1f, 14, slot = slot
             )
         }
         cv.restore()
@@ -538,7 +638,7 @@ class PhoneView(c: Context, var interactive: Boolean = false) : View(c) {
         val nw = width * 0.26f; val nh = context.dpf(5f); val ny = rf.top + context.dpf(9f)
         rf.set(width / 2f - nw / 2, ny, width / 2f + nw / 2, ny + nh)
         cv.drawRoundRect(rf, nh / 2, nh / 2, p)
-        if (isShown) postInvalidateOnAnimation()
+        if (isShown) postInvalidateDelayed(33L) // ~30 fps, like the real glows
     }
 
     override fun performClick(): Boolean = super.performClick()
@@ -571,10 +671,23 @@ class PhoneView(c: Context, var interactive: Boolean = false) : View(c) {
 /** Small card preview of one animation along a top edge. */
 @SuppressLint("ViewConstructor")
 class MiniAnimView(c: Context, val anim: String, var color: Int) : View(c) {
+    /** True only when this card is actually on screen, not scrolled out of either scroll view. */
+    private var onScreen = true
+
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        val was = onScreen
+        onScreen = isVisible && isShown
+        if (onScreen && !was) postInvalidateOnAnimation()
+    }
+
+    private val slot = GlowPainter.Slot()
+
     override fun onDraw(cv: Canvas) {
         val t = SystemClock.elapsedRealtime() / 1000f
-        GlowPainter.draw(cv, 2, 0f, width * 0.1f, width * 0.8f, context.dpf(3f), context.dpf(9f), color, anim, t, 1f, 12)
-        if (isShown) postInvalidateOnAnimation()
+        GlowPainter.draw(cv, 2, 0f, width * 0.1f, width * 0.8f, context.dpf(3f), context.dpf(9f), color, anim, t, 1f, 12, slot = slot)
+        // about 30 frames a second, like the real glows, instead of every screen refresh
+        if (onScreen) postInvalidateDelayed(33L)
     }
 }
 
@@ -602,6 +715,7 @@ abstract class Page : Activity() {
         super.onCreate(savedInstanceState)
         F.init(this)
         Store.init(this)
+        C.contrast = Prefs.highContrast
         GlowController.init(this)
         ui = Ui(this)
         edgeToEdge()

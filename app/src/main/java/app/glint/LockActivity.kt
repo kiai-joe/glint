@@ -77,6 +77,8 @@ class LockActivity : Activity() {
     private lateinit var lockView: LockView
     private var waking = false
     private var dimmed = false
+    /** Waiting on the PIN / fingerprint prompt: nothing may close this screen underneath it. */
+    private var unlocking = false
 
     private val goDark = Runnable {
         dimmed = true
@@ -86,7 +88,11 @@ class LockActivity : Activity() {
     }
 
     private val receiver = object : BroadcastReceiver() {
-        override fun onReceive(c: Context, i: Intent) { finish() }
+        override fun onReceive(c: Context, i: Intent) {
+            // the unlock we asked for also fires "user present": let its callback run first
+            if (unlocking && i.action == Intent.ACTION_USER_PRESENT) return
+            finish()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -104,6 +110,7 @@ class LockActivity : Activity() {
         lockView = LockView(this)
         root.addView(lockView, FrameLayout.LayoutParams(MATCH, MATCH))
         setContentView(root)
+        hideSystemBars()
 
         registerSystemReceiver(this, receiver, IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_USER_PRESENT)
@@ -117,10 +124,11 @@ class LockActivity : Activity() {
         pendingUnlock = null
         val km = getSystemService(KeyguardManager::class.java)
         if (km == null || !km.isKeyguardLocked) { action(); finish(); return }
+        unlocking = true
         km.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
-            override fun onDismissSucceeded() { action(); finish() }
-            override fun onDismissCancelled() { finish() }
-            override fun onDismissError() { finish() }
+            override fun onDismissSucceeded() { unlocking = false; action(); finish() }
+            override fun onDismissCancelled() { unlocking = false; finish() }
+            override fun onDismissError() { unlocking = false; finish() }
         })
     }
 
@@ -130,6 +138,11 @@ class LockActivity : Activity() {
         if (intent.getBooleanExtra("unlock", false)) { unlockPending(); return }
         if (intent.getBooleanExtra("wake", false) && dimmed) startWake()
         glowsChanged()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        GlowController.resumeFrames()
     }
 
     override fun onDestroy() {
@@ -155,9 +168,14 @@ class LockActivity : Activity() {
         }
         window.statusBarColor = 0xFF000000.toInt()
         window.navigationBarColor = 0xFF000000.toInt()
+        if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
+    }
+
+    /** Must run after setContentView: some Android builds NPE on window.insetsController before the decor exists. */
+    @Suppress("DEPRECATION")
+    private fun hideSystemBars() {
         if (Build.VERSION.SDK_INT >= 30) {
-            window.setDecorFitsSystemWindows(false)
-            window.insetsController?.let {
+            window.decorView.windowInsetsController?.let {
                 it.hide(WindowInsets.Type.systemBars())
                 it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             }
@@ -177,6 +195,7 @@ class LockActivity : Activity() {
         lockView.shift()
         main.removeCallbacks(goDark)
         main.postDelayed(goDark, Prefs.stayOnSec.coerceIn(3, 120) * 1000L)
+        main.postDelayed({ GlowController.resumeFrames() }, 350)
     }
 
     /** brightness < 0 means "follow the system". */
@@ -198,6 +217,8 @@ class LockActivity : Activity() {
 
     fun glowsChanged() {
         lockView.glowsChanged()
+        // a notification arriving mid-unlock must not close the screen the unlock prompt belongs to
+        if (unlocking) return
         if ((GlowController.activeIds().isEmpty() || GlowController.overLock()) && !waking && !dimmed) finish()
     }
 
@@ -214,8 +235,11 @@ class LockActivity : Activity() {
     private fun unlockThen(action: () -> Unit) {
         val km = getSystemService(KeyguardManager::class.java)
         if (km == null || !km.isKeyguardLocked) { action(); finish(); return }
+        unlocking = true
         km.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
-            override fun onDismissSucceeded() { action(); finish() }
+            override fun onDismissSucceeded() { unlocking = false; action(); finish() }
+            override fun onDismissCancelled() { unlocking = false; glowsChanged() }
+            override fun onDismissError() { unlocking = false; glowsChanged() }
         })
     }
 }
@@ -223,13 +247,13 @@ class LockActivity : Activity() {
 /** Clock + glows on black, nudged a few pixels now and then to spare OLED panels. */
 @SuppressLint("ViewConstructor")
 class LockView(private val act: LockActivity) : View(act) {
-    private val timeP = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = F.display; color = C.TEXT }
+    private val timeP = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = F.light; color = C.TEXT }
     private val dateP = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = F.body; color = C.DIM }
     private val hintP = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = F.body; color = C.FAINT }
     private var sx = 0f
     private var sy = 0f
     private var lastShift = 0L
-    private var segs: Map<String, GlowController.Seg> = emptyMap()
+    private var segs: Map<String, Seg> = emptyMap()
     private var segsFor = -1L
     private val dateFmt = java.text.SimpleDateFormat("EEE d MMM", L.locale())
     private var clockAt = -1L
@@ -237,6 +261,8 @@ class LockView(private val act: LockActivity) : View(act) {
     private var date = ""
 
     /** Glows came or went: work out their places again on the next frame. */
+    private val slots = HashMap<String, GlowPainter.Slot>()
+
     fun glowsChanged() { segsFor = -1L; invalidate() }
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { segsFor = -1L }
@@ -252,6 +278,7 @@ class LockView(private val act: LockActivity) : View(act) {
         lastShift = SystemClock.elapsedRealtime()
     }
 
+    @SuppressLint("DrawAllocation")
     override fun onDraw(cv: Canvas) {
         if (SystemClock.elapsedRealtime() - lastShift > 30_000) shift()
         val w = width.toFloat(); val h = height.toFloat()
@@ -281,10 +308,11 @@ class LockView(private val act: LockActivity) : View(act) {
         val t = SystemClock.elapsedRealtime() / 1000f
         for ((id, s) in segs) {
             val g = Store.get(id) ?: continue
+            val slot = slots.getOrPut(id) { GlowPainter.Slot() }
             val edgeLine = when (s.edge) { 0 -> 0f; 1 -> w; 2 -> 0f; else -> h }
             GlowPainter.draw(cv, s.edge, edgeLine, s.start, s.len,
                 context.dpf(g.thickness.toFloat()), context.dpf(g.bloom.toFloat()), g.color,
-                if (GlowController.lowPower) "Steady" else g.animation, t, 0.8f)
+                if (GlowController.lowPower) "Steady" else g.animation, t, 0.8f, slot = slot)
         }
         if (segs.isNotEmpty()) {
             hintP.textSize = context.dpf(12.5f)

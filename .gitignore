@@ -3,3 +3,9 @@ build/
 local.properties
 .idea/
 *.iml
+test-output/
+
+# release signing: passwords and key stay out of git
+keystore.properties
+*.keystore
+*.jks

@@ -17,6 +17,18 @@
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
+    <!-- Per-glow "Starred contacts only": reads just the starred contacts' names and numbers. -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- Corners: brightness, screen timeout and auto-rotate (the user allows it in Settings) -->
+    <uses-permission
+        android:name="android.permission.WRITE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
+    <!-- Corners: Do Not Disturb, Sound mode, and volumes while Do Not Disturb is on -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+    <!-- Ticks and clicks on corners and glows, played even in silent mode -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Corners: hands a timer to the clock app -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <!-- No INTERNET permission: nothing ever leaves the phone. -->
 
     <queries>
@@ -48,10 +60,17 @@
 
         <activity android:name=".PermissionsActivity" android:exported="false" />
         <activity android:name=".WalkthroughActivity" android:exported="false" />
+        <activity android:name=".SetupActivity" android:exported="false" />
         <activity android:name=".PickerActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".EditActivity" android:exported="false" />
+        <activity android:name=".AnimPickerActivity" android:exported="false" />
         <activity android:name=".GroupActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".QuietActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".SettingsActivity" android:exported="false"/>
+        <activity android:name=".HistoryActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".CornerEditActivity" android:exported="false" />
+        <activity android:name=".CornerChooseActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".CalibrateActivity" android:exported="false" />
 
         <!-- Glint's own dark screen over the lock screen, also used to wake the screen dimly. -->
         <activity
@@ -80,6 +99,18 @@
             android:name=".KeeperJob"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- Quick Settings tile: pause and resume all glows. -->
+        <service
+            android:name=".GlowTile"
+            android:exported="true"
+            android:icon="@drawable/lc_pause"
+            android:label="@string/tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <!-- After a restart or an update: reconnect the notification reader. -->
         <receiver android:name=".KeeperBoot" android:exported="false">

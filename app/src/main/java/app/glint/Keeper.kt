@@ -67,7 +67,6 @@ object Keeper {
         }
         val job = JobInfo.Builder(RETRY_JOB_ID, ComponentName(c, KeeperJob::class.java))
             .setMinimumLatency(delay)
-            .setOverrideDeadline(delay + 60_000L)
             .setPersisted(true)
             .build()
         runCatching {

@@ -1,6 +1,7 @@
 package app.glint
 
 import android.annotation.SuppressLint
+import android.app.Notification
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -31,10 +32,20 @@ object PeekPanel {
         /** Open a web link found in a message. */
         fun openLink(url: String)
         fun toBubble(rawX: Float, rawY: Float)
-        /** Send [text] as a reply. Returns false if the app refused it. */
-        fun reply(row: NotifBuffer.Row, text: String): Boolean
+        /** Send [text] as a reply, or to everyone when [replyAll] is set. Returns false if the app refused it. */
+        fun reply(row: NotifBuffer.Row, text: String, replyAll: Boolean = false): Boolean
         /** Fire the app's own "Mark as read". Returns false if it refused. */
         fun markRead(row: NotifBuffer.Row): Boolean
+        /** Fire another one-tap action the app offered, such as Archive or Delete. */
+        fun action(row: NotifBuffer.Row, action: Notification.Action): Boolean
+        /** Ask Android to snooze this notification and show it again after [durationMs]. */
+        fun snooze(row: NotifBuffer.Row, durationMs: Long): Boolean
+        /** The snoozed row has left the panel. */
+        fun snoozed(row: NotifBuffer.Row)
+        /** Rows still available to restore after an accidental clear. */
+        fun undoCount(): Int
+        /** Restores the last cleared rows. */
+        fun undoClear(): Boolean
         /** The reply box wants (or no longer wants) the keyboard. */
         fun keyboard(field: android.widget.EditText?)
     }
@@ -43,6 +54,46 @@ object PeekPanel {
         override fun onMeasure(w: Int, h: Int) =
             super.onMeasure(w, MeasureSpec.makeMeasureSpec(maxH, MeasureSpec.AT_MOST))
     }
+
+    /** Stack cards the user has tapped open, keyed "glowId/pkg"; they stay open across refreshes. */
+    private val openStacks = HashSet<String>()
+
+    /** The collapsed "N more from X" card at the end of an app's visible rows. */
+    private fun stackCard(
+        c: Context, ui: Ui, g: Glow, pkg: String, stacked: List<NotifBuffer.Row>, onOpen: () -> Unit
+    ): View {
+        val unread = stacked.sumOf { it.unread }
+        val label = ui.hbox().apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            addView(ui.icon(pkg, 18).apply {
+                (layoutParams as LinearLayout.LayoutParams).marginEnd = c.dp(8)
+            })
+            addView(ui.text(
+                ui.user(trf("%d more from %s", stacked.size, Apps.label(pkg))), 14.5f, C.TEXT, F.medium
+            ).apply {
+                isSingleLine = true; ellipsize = TextUtils.TruncateAt.END
+            }, lin(0, WRAP, 1f))
+            addView(ui.dim(timeAgo(stacked.first().at), 11.5f).apply { setPadding(c.dp(10), 0, 0, 0) })
+        }
+        val card = ui.vbox().apply {
+            background = GradientDrawable().apply { cornerRadius = c.dpf(18f); setColor(0xFF1B1B20.toInt()) }
+            setPadding(c.dp(14), c.dp(12), c.dp(14), c.dp(12))
+            minimumHeight = c.dp(48)
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            addView(label)
+            addView(ui.dim(trf("%d new · tap to show", unread), 12f).apply { setPadding(0, c.dp(2), 0, 0) })
+            contentDescription = ui.user(trf("%d more from %s. Tap to show.", stacked.size, Apps.label(pkg)))
+        }
+        card.setOnClickListener { onOpen() }
+        return FrameLayout(c).apply { addView(card); setPadding(0, c.dp(8), 0, 0) }
+    }
+
+    /** The slim "show fewer" line that replaces a stack card once it's expanded. */
+    private fun showFewer(c: Context, ui: Ui, pkg: String, onClose: () -> Unit): View =
+        ui.dim(trf("Show fewer from %s", Apps.label(pkg)), 12f).apply {
+            setPadding(c.dp(16), c.dp(10), c.dp(16), c.dp(10))
+            setOnClickListener { onClose() }
+        }
 
     @SuppressLint("ClickableViewAccessibility")
     fun build(c: Context, g: Glow, host: Host): View {
@@ -61,11 +112,12 @@ object PeekPanel {
 
         // header
         val head = ui.hbox()
-        head.addView(ui.icon(g.pkgs.first(), 30))
+        // a group shows the app its newest message came from, not whichever app was added first
+        head.addView(ui.icon(rows.maxByOrNull { it.at }?.pkg ?: g.pkgs.first(), 30))
         val col = ui.vbox().apply { setPadding(c.dp(12), 0, c.dp(8), 0) }
         col.addView(ui.text(ui.user(g.label), 24f, C.TEXT, F.display).apply { isSingleLine = true; ellipsize = TextUtils.TruncateAt.END })
         col.addView(ui.dim(
-            if (rows.isEmpty()) tr("Nothing new") else trf("%d new · tap to open, swipe to clear", rows.sumOf { maxOf(1, it.thread.size + it.earlier) }), 12.5f
+            if (rows.isEmpty()) tr("Nothing new") else trf("%d new · tap to open, swipe to clear", rows.sumOf { it.unread }), 12.5f
         ))
         head.addView(col, lin(0, WRAP, 1f))
         head.addView(FrameLayout(c).apply {
@@ -104,16 +156,38 @@ object PeekPanel {
             }
         }
 
-        // rows
+        // rows, with cross-conversation stacking: many separate notifications from one app
+        // collapse into a single "N more" card until it's tapped
         val list = ui.vbox().apply { setPadding(0, c.dp(8), 0, 0) }
-        if (rows.isEmpty()) {
-            list.addView(ui.dim("Nothing waiting here.", 14f).apply { setPadding(0, c.dp(12), 0, c.dp(12)) })
-        } else for (r in rows) list.addView(row(c, ui, g, r, host))
+        fun renderRows() {
+            list.removeAllViews()
+            val now = NotifBuffer.rows(g.id)
+            if (now.isEmpty()) {
+                list.addView(ui.dim("Nothing waiting here.", 14f).apply { setPadding(0, c.dp(12), 0, c.dp(12)) })
+                return
+            }
+            // stacks this glow has open, stored as "glowId/pkg" — resolve to plain pkgs here
+            val expanded = openStacks.filter { it.startsWith(g.id + "/") }.map { it.substringAfter("/") }.toSet()
+            for (slot in NotifBuffer.slots(now, expanded = expanded)) {
+                val pkg = slot.visible.firstOrNull()?.pkg ?: slot.stacked.firstOrNull()?.pkg ?: continue
+                slot.visible.forEach { list.addView(row(c, ui, g, it, host)) }
+                if (slot.stacked.isNotEmpty()) list.addView(stackCard(c, ui, g, pkg, slot.stacked) {
+                    openStacks.add(g.id + "/" + pkg); renderRows()
+                })
+                else if (pkg in expanded) list.addView(showFewer(c, ui, pkg) {
+                    openStacks.remove(g.id + "/" + pkg); renderRows()
+                })
+            }
+        }
+        renderRows()
         val maxH = (c.resources.displayMetrics.heightPixels * 0.55f).toInt()
         card.addView(MaxScroll(c, maxH).apply { isVerticalScrollBarEnabled = false; addView(list) })
 
         // footer
         val foot = ui.hbox().apply { setPadding(c.dp(2), c.dp(12), c.dp(2), 0) }
+        if (host.undoCount() > 0) foot.addView(ui.action("Undo clear", R.drawable.lc_undo_2) {
+            host.undoClear()
+        }.apply { setPadding(0, c.dp(6), c.dp(16), c.dp(6)) })
         if (rows.isNotEmpty()) foot.addView(ui.action("Clear all", R.drawable.lc_trash_2) { host.clearAll() }.apply {
             setPadding(0, c.dp(6), c.dp(16), c.dp(6))
         })
@@ -147,18 +221,36 @@ object PeekPanel {
         return null
     }
 
-    /** Up to five unread messages of the conversation, oldest first, beside a thin line in the glow's colour. */
+    /** Copies [text] to the clipboard and confirms with a short toast. */
+    private fun copyToClipboard(c: Context, text: String, sensitive: Boolean = Rules.looksLikeOtp(text)) {
+        runCatching {
+            val cm = c.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            val clip = android.content.ClipData.newPlainText(null, text)
+            // codes stay out of clipboard previews and keyboard suggestions where Android allows it
+            if (sensitive) clip.description.extras = android.os.PersistableBundle().apply {
+                putBoolean("android.content.extra.IS_SENSITIVE", true)
+            }
+            cm.setPrimaryClip(clip)
+            android.widget.Toast.makeText(c, tr("Copied"), android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** Milliseconds until the next 08:00: later today when it's past midnight, else tomorrow. */
+    private fun untilMorning(): Long = Rules.nextMorning() - System.currentTimeMillis()
+
+    /** The newest unread messages, with older retained messages expandable in place. */
     private fun threadView(c: Context, ui: Ui, g: Glow, r: NotifBuffer.Row): View {
         val wrap = ui.hbox().apply { gravity = android.view.Gravity.TOP; setPadding(0, c.dp(6), 0, 0) }
         wrap.addView(View(c).apply {
             background = GradientDrawable().apply { cornerRadius = c.dpf(2f); setColor((0x99000000.toInt()) or (g.color and 0x00FFFFFF)) }
         }, lin(c.dp(2), MATCH, end = c.dp(10)))
         val col = ui.vbox()
-        if (r.earlier > 0) col.addView(ui.dim(trf(if (r.earlier == 1) "+%d earlier message" else "+%d earlier messages", r.earlier), 11.5f).apply {
-            setPadding(0, 0, 0, c.dp(4))
-        })
-        r.thread.forEachIndexed { i, m ->
-            val newest = i == r.thread.lastIndex
+        val preview = r.thread.takeLast(NotifBuffer.THREAD_PREVIEW)
+        val older = r.thread.dropLast(NotifBuffer.THREAD_PREVIEW)
+        var expanded = false
+        val toggle = ui.dim("", 11.5f).apply { setTextColor(C.TEXT); setPadding(0, 0, 0, c.dp(4)) }
+
+        fun addLine(m: NotifBuffer.Msg, newest: Boolean) {
             val line = android.text.SpannableStringBuilder()
             if (r.groupChat && !m.sender.isNullOrBlank()) {
                 line.append(m.sender)
@@ -169,37 +261,136 @@ object PeekPanel {
             line.append(m.text)
             col.addView(ui.text(line, 13.5f, if (newest) 0xFFE2E2E8.toInt() else 0xFFB4B4BC.toInt()).apply {
                 maxLines = if (newest) 4 else 2; ellipsize = TextUtils.TruncateAt.END
-                setPadding(0, if (i == 0) 0 else c.dp(5), 0, 0)
+                setPadding(0, if (col.childCount == 0) 0 else c.dp(5), 0, 0)
+                // hold a message to copy its text
+                isLongClickable = true
+                setOnLongClickListener {
+                    copyToClipboard(c, m.text)
+                    true
+                }
             })
         }
+
+        fun earlierLine() = ui.dim(
+            trf(if (r.earlier == 1) "+%d earlier message" else "+%d earlier messages", r.earlier), 11.5f
+        ).apply { setPadding(0, 0, 0, c.dp(4)) }
+
+        fun render() {
+            col.removeAllViews()
+            if (expanded) {
+                if (r.earlier > 0) col.addView(earlierLine())
+                older.forEach { addLine(it, false) }
+                if (older.isNotEmpty()) {
+                    toggle.text = tr("Show less")
+                    col.addView(toggle)
+                }
+            } else {
+                // one label, not two: the expandable count wins; the app's own earlier count
+                // only shows when everything retained is already on screen
+                when {
+                    older.isNotEmpty() -> {
+                        toggle.text = trf(if (older.size == 1) "+%d earlier message" else "+%d earlier messages", older.size)
+                        col.addView(toggle)
+                    }
+                    r.earlier > 0 -> col.addView(earlierLine())
+                }
+            }
+            preview.forEachIndexed { i, m -> addLine(m, i == preview.lastIndex) }
+        }
+
+        toggle.setOnClickListener { expanded = !expanded; render() }
+        render()
         wrap.addView(col, lin(0, WRAP, 1f))
         return wrap
     }
 
-    /** Link, Reply and Mark read chips; Reply opens an inline text box with a send button. */
+    /** Link, reply, app actions and snooze chips; Reply opens an inline text box with a send button. */
     private fun replyArea(c: Context, ui: Ui, g: Glow, r: NotifBuffer.Row, host: Host, link: String?): View {
-        val holder = FrameLayout(c).apply { setPadding(0, c.dp(10), 0, 0) }
+        // the same 12dp above the quick replies (from the message) as below them (to the reply box)
+        val holder = ui.vbox().apply { setPadding(0, c.dp(12), 0, 0) }
+        val status = ui.dim("", 12.5f).apply { visibility = View.GONE; setPadding(c.dp(4), c.dp(6), 0, 0) }
         val actions = ui.vbox()
-        if (link != null) actions.addView(ui.chipButton("Open link", R.drawable.lc_external_link) {
-            host.openLink(link)
-        }, lin(WRAP, WRAP))
-        // Reply and Mark read sit side by side
+        // every action sits in one row that scrolls sideways when it is wider than the panel:
+        // Reply first, then the rest
         val chips = ui.hbox()
-        if (link != null) chips.setPadding(0, c.dp(8), 0, 0)
         val chip = ui.chipButton("Reply", R.drawable.lc_reply) {}
         if (r.reply != null) chips.addView(chip, lin(WRAP, WRAP, end = c.dp(8)))
+        val allChip = ui.chipButton("Reply all", R.drawable.lc_reply) {}
+        if (r.replyAll != null) chips.addView(allChip, lin(WRAP, WRAP, end = c.dp(8)))
         val readChip = ui.chipButton("Mark read", R.drawable.lc_check_check) {}
-        if (r.markRead != null) chips.addView(readChip, lin(WRAP, WRAP))
-        if (chips.childCount > 0) actions.addView(chips, lin(WRAP, WRAP))
-        holder.addView(actions, FrameLayout.LayoutParams(WRAP, WRAP))
+        if (r.markRead != null) chips.addView(readChip, lin(WRAP, WRAP, end = c.dp(8)))
+        if (link != null) chips.addView(ui.chipButton("Open link", R.drawable.lc_external_link) {
+            host.openLink(link)
+        }, lin(WRAP, WRAP, end = c.dp(8)))
+        // one-time code in the newest message: copy it with one tap
+        NotifBuffer.otpCode(r)?.let { code ->
+            chips.addView(ui.chipButton("Copy code", R.drawable.lc_copy) {
+                copyToClipboard(c, code, sensitive = true)
+            }, lin(WRAP, WRAP, end = c.dp(8)))
+        }
+        for (a in r.quickActions) {
+            val label = a.title?.toString()?.trim().orEmpty()
+            if (label.isBlank()) continue
+            val extra = ui.chipButton(label, null) {}
+            extra.setOnClickListener {
+                val ok = host.action(r, a)
+                status.visibility = View.VISIBLE
+                if (ok) {
+                    status.setTextColor(C.OK)
+                    status.text = tr("Done")
+                } else {
+                    status.setTextColor(C.WARN)
+                    status.text = tr("Couldn't do that. Tap the message to open the app.")
+                }
+            }
+            chips.addView(extra, lin(WRAP, WRAP, end = c.dp(8)))
+        }
+        if (!r.key.startsWith("glint-test-")) {
+            val snoozeChip = ui.chipButton("Snooze", R.drawable.lc_clock) {}
+            fun snoozeTo(durationMs: Long, done: String) {
+                val ok = host.snooze(r, durationMs)
+                status.visibility = View.VISIBLE
+                if (ok) {
+                    status.setTextColor(C.OK)
+                    status.text = tr(done)
+                    status.postDelayed({ host.snoozed(r) }, 900)
+                } else {
+                    status.setTextColor(C.WARN)
+                    status.text = tr("Couldn't snooze. Tap the message to open the app.")
+                }
+            }
+            snoozeChip.setOnClickListener {
+                val menu = android.widget.PopupMenu(c, snoozeChip)
+                fun choice(label: String, durationMs: Long, done: String) {
+                    menu.menu.add(label).setOnMenuItemClickListener { snoozeTo(durationMs, done); true }
+                }
+                choice(tr("Snooze 30 minutes"), 30L * 60L * 1000L, "Snoozed for 30 minutes")
+                choice(tr("Snooze 1 hour"), 60L * 60L * 1000L, "Snoozed for 1 hour")
+                choice(tr("Snooze 3 hours"), 3L * 60L * 60L * 1000L, "Snoozed for 3 hours")
+                choice(tr("Snooze until morning"), untilMorning(), "Snoozed until morning")
+                menu.show()
+            }
+            chips.addView(snoozeChip, lin(WRAP, WRAP))
+        }
+        if (chips.childCount > 0) actions.addView(android.widget.HorizontalScrollView(c).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+            addView(chips)
+        }, lin(MATCH, WRAP))
+        // full width, so the sideways-scrolling row isn't cut to the width of its first chip
+        holder.addView(actions, lin(MATCH, WRAP).apply {
+            bottomMargin = c.dp(10)
+        })
 
         val bar = ui.hbox().apply {
             visibility = View.GONE
-            background = GradientDrawable().apply { cornerRadius = c.dpf(22f); setColor(0xFF2A2A31.toInt()) }
-            setPadding(c.dp(14), c.dp(2), c.dp(4), c.dp(2))
+            background = GradientDrawable().apply { cornerRadius = c.dpf(26f); setColor(0xFF2A2A31.toInt()) }
+            // the send button sits 6dp in from every side of the box, never against its rounded end
+            setPadding(c.dp(16), c.dp(6), c.dp(6), c.dp(6))
+            gravity = android.view.Gravity.CENTER_VERTICAL
         }
         val field = android.widget.EditText(c).apply {
-            hint = trf("Reply to %s", r.title.ifBlank { Apps.label(r.pkg) })
+            hint = trf("Reply to %s", Rules.shorten(r.title.ifBlank { Apps.label(r.pkg) }, 26))
             setHintTextColor(C.FAINT); setTextColor(C.TEXT); typeface = F.body
             setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f)
             background = null
@@ -207,7 +398,8 @@ object PeekPanel {
             inputType = android.text.InputType.TYPE_CLASS_TEXT or
                     android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
                     android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            setPadding(0, c.dp(10), c.dp(8), c.dp(10))
+            setPadding(0, c.dp(6), c.dp(10), c.dp(6))
+            tag = r.key
         }
         bar.addView(field, lin(0, WRAP, 1f))
         val send = FrameLayout(c).apply {
@@ -217,16 +409,44 @@ object PeekPanel {
             contentDescription = tr("Send")
         }
         bar.addView(send, lin(c.dp(40), c.dp(40)))
-        holder.addView(bar, FrameLayout.LayoutParams(MATCH, WRAP))
+        // the reply box with the canned-response row above it; they share one vbox so they stack
+        val templates = ui.hbox().apply { visibility = View.GONE; setPadding(0, 0, 0, c.dp(12)) }
+        for (t in Prefs.replyTemplates) {
+            templates.addView(ui.chipButton(t, null) {
+                field.setText(t)
+                field.setSelection(t.length)
+            }, lin(WRAP, WRAP, end = c.dp(8)))
+        }
+        val barBox = ui.vbox()
+        barBox.addView(templates, lin(MATCH, WRAP))
+        barBox.addView(bar, lin(MATCH, WRAP))
+        holder.addView(barBox, lin(MATCH, WRAP))
+        fun showBar() {
+            if (templates.childCount > 0) templates.visibility = View.VISIBLE
+            bar.visibility = View.VISIBLE
+        }
+        fun hideBar() {
+            bar.visibility = View.GONE
+            templates.visibility = View.GONE
+        }
 
-        val status = ui.dim("", 12.5f).apply { visibility = View.GONE; setPadding(c.dp(4), c.dp(6), 0, 0) }
         val outer = ui.vbox()
         outer.addView(holder)
         outer.addView(status)
 
+        var all = false
         chip.setOnClickListener {
+            all = false
+            field.hint = trf("Reply to %s", Rules.shorten(r.title.ifBlank { Apps.label(r.pkg) }, 26))
             actions.visibility = View.GONE
-            bar.visibility = View.VISIBLE
+            showBar()
+            host.keyboard(field)
+        }
+        allChip.setOnClickListener {
+            all = true
+            field.hint = trf("Reply all to %s", Rules.shorten(r.title.ifBlank { Apps.label(r.pkg) }, 22))
+            actions.visibility = View.GONE
+            showBar()
             host.keyboard(field)
         }
         readChip.setOnClickListener {
@@ -245,10 +465,10 @@ object PeekPanel {
         send.setOnClickListener {
             val text = field.text?.toString()?.trim().orEmpty()
             if (text.isEmpty()) return@setOnClickListener
-            val ok = host.reply(r, text)
+            val ok = host.reply(r, text, all)
             host.keyboard(null)
             if (ok) {
-                bar.visibility = View.GONE
+                hideBar()
                 status.visibility = View.VISIBLE
                 status.setTextColor(C.OK)
                 status.text = trf("Sent: %s", text)
@@ -277,10 +497,29 @@ object PeekPanel {
         }, lin(0, WRAP, 1f))
         top.addView(ui.dim(timeAgo(r.at), 11.5f).apply { setPadding(c.dp(10), 0, 0, 0) })
         box.addView(top)
+        // screen readers hear the whole row as one item: sender, message, age
+        val desc = android.text.SpannableStringBuilder()
+            .append(r.title.ifBlank { Apps.label(r.pkg) }).append(". ")
+        if (r.groupChat && !r.sender.isNullOrBlank()) desc.append(r.sender).append(": ")
+        if (r.text.isNotBlank()) desc.append(r.text).append(". ")
+        desc.append(timeAgo(r.at))
+        box.contentDescription = ui.user(desc)
         if (r.thread.size > 1) box.addView(threadView(c, ui, g, r))
-        else if (r.text.isNotBlank()) box.addView(ui.text(ui.user(r.text), 13.5f, 0xFFC4C4CB.toInt()).apply {
-            maxLines = 4; ellipsize = TextUtils.TruncateAt.END; setPadding(0, c.dp(3), 0, 0)
-        })
+        else if (r.text.isNotBlank()) {
+            // a group's single message: who said it, then what, the same as each line of a thread
+            val line = android.text.SpannableStringBuilder()
+            val who = r.sender?.takeIf { r.groupChat && it.isNotBlank() && it != r.title }
+            if (who != null) {
+                line.append(who)
+                line.setSpan(FontSpan(F.medium), 0, line.length, 0)
+                line.setSpan(android.text.style.ForegroundColorSpan(C.TEXT), 0, line.length, 0)
+                line.append("  ")
+            }
+            line.append(r.text)
+            box.addView(ui.text(ui.user(line), 13.5f, 0xFFC4C4CB.toInt()).apply {
+                maxLines = 4; ellipsize = TextUtils.TruncateAt.END; setPadding(0, c.dp(3), 0, 0)
+            })
+        }
         NotifBuffer.image(r.key)?.let { bmp ->
             box.addView(android.widget.ImageView(c).apply {
                 setImageBitmap(bmp)
@@ -292,17 +531,26 @@ object PeekPanel {
             }, lin(MATCH, minOf(c.dp(220), (c.dp(300) * bmp.height / maxOf(1, bmp.width))).coerceAtLeast(c.dp(90)), top = c.dp(8)))
         }
         val link = firstLink(r)
-        if (link != null || r.reply != null || r.markRead != null)
+        if (link != null || r.reply != null || r.replyAll != null || r.markRead != null ||
+            r.quickActions.isNotEmpty() || !r.key.startsWith("glint-test-"))
             box.addView(replyArea(c, ui, g, r, host, link))
 
-        var x0 = 0f; var y0 = 0f; var swiping = false; var t0 = 0L
+        // A tap is a tap: it opens on release no matter how long the finger rested, and a finger
+        // that wanders a little still counts. Only a clear sideways drag becomes a swipe-to-clear.
+        val slop = android.view.ViewConfiguration.get(c).scaledTouchSlop.toFloat()
+        var x0 = 0f; var y0 = 0f; var swiping = false; var dragged = false
+        box.setOnClickListener { host.open(r) }
         box.setOnTouchListener { v, ev ->
             val dx = ev.rawX - x0; val dy = ev.rawY - y0
             when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { x0 = ev.rawX; y0 = ev.rawY; swiping = false; t0 = ev.eventTime; v.alpha = 0.85f }
+                MotionEvent.ACTION_DOWN -> {
+                    x0 = ev.rawX; y0 = ev.rawY; swiping = false; dragged = false; v.alpha = 0.85f
+                }
                 MotionEvent.ACTION_MOVE -> {
-                    if (!swiping && abs(dx) > c.dpf(10f) && abs(dx) > abs(dy)) {
-                        swiping = true; v.parent?.requestDisallowInterceptTouchEvent(true)
+                    if (!swiping) {
+                        if (abs(dx) > slop && abs(dx) > abs(dy)) {
+                            swiping = true; v.parent?.requestDisallowInterceptTouchEvent(true)
+                        } else if (abs(dx) > slop || abs(dy) > slop) dragged = true
                     }
                     if (swiping) { v.translationX = dx; v.alpha = 1f - min(0.7f, abs(dx) / c.dpf(300f)) }
                 }
@@ -311,8 +559,8 @@ object PeekPanel {
                     if (swiping && abs(dx) > c.dpf(90f)) {
                         v.animate().translationX(dx * 2.2f).alpha(0f).setDuration(140)
                             .withEndAction { host.cleared(r) }.start()
-                    } else if (!swiping && ev.eventTime - t0 < 400 && abs(dy) < c.dpf(10f)) {
-                        host.open(r)
+                    } else if (!swiping && !dragged) {
+                        v.performClick()   // the click listener above opens the message
                     } else v.animate().translationX(0f).setDuration(140).start()
                 }
                 MotionEvent.ACTION_CANCEL -> { v.alpha = 1f; v.animate().translationX(0f).setDuration(140).start() }
@@ -335,6 +583,9 @@ class BubbleView(c: Context, val id: String) : View(c) {
     private var ringShader: Shader? = null
     private var ringColor = 0
     private var ringRadius = 0f
+    /** This bubble's own copy of the app icon. */
+    private var icon: android.graphics.drawable.Drawable? = null
+    private var iconPkg: String? = null
 
     @SuppressLint("DrawAllocation")
     override fun onDraw(cv: Canvas) {
@@ -358,12 +609,18 @@ class BubbleView(c: Context, val id: String) : View(c) {
         p.style = Paint.Style.STROKE; p.strokeWidth = context.dpf(1.6f); p.color = col
         cv.drawCircle(r, r, r * 0.68f, p)
         p.style = Paint.Style.FILL
-        Apps.icon(g.pkgs.first())?.let {
+        val pkg = g.pkgs.first()
+        if (iconPkg != pkg) { icon = Apps.icon(pkg); iconPkg = pkg }
+        icon?.let {
             val s = (r * 0.5f).toInt()
             it.setBounds((r - s).toInt(), (r - s).toInt(), (r + s).toInt(), (r + s).toInt())
             it.draw(cv)
         }
-        val n = NotifBuffer.count(id)
+        val n = NotifBuffer.unreadCount(id)
+        val desc = StringBuilder(g.label).append(". ")
+            .append(if (n == 1) tr("1 new message") else trf("%d new messages", n))
+            .append(". ").append(tr("Tap to open"))
+        if (contentDescription?.toString() != desc.toString()) contentDescription = desc
         if (n > 0) {
             val br = context.dpf(9f)
             val bx = width - br - context.dpf(2f); val by = br + context.dpf(2f)

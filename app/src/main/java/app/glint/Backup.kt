@@ -23,17 +23,36 @@ import java.util.concurrent.Executors
 object Backup {
     private const val FORMAT = "glint-backup"
     private const val MAX_BYTES = 2_000_000
-    private val SKIP = setOf("glows", "onboarded")
+    private const val LAST_PREFIX = "last_"
 
     /** Every setting a backup may carry, with the kind Glint reads it as. Others are ignored. */
-    private val KINDS: Map<String, String> = mapOf(
+    internal val KINDS: Map<String, String> = mapOf(
         "tap_open" to "b", "swipe_open" to "b", "open_arrival" to "b", "clear_read" to "b",
         "battery_saver" to "b", "follow_rotation" to "b", "clear_shade_reply" to "b", "lock_glow" to "b",
         "wake" to "b", "clock" to "b", "seen_walkthrough" to "b",
-        "wake_bri" to "i", "stay_on" to "i",
-        "language" to "s",
-        "quiet_apps" to "set"
+        "quiet_hours" to "b", "priority_only" to "b", "paused" to "b",
+        "double_tap" to "b", "night_dim" to "b", "history_on" to "b",
+        "reduce_motion" to "b", "high_contrast" to "b", "wide_touch" to "b", "announce" to "b",
+        "wake_bri" to "i", "stay_on" to "i", "quiet_start" to "i", "quiet_end" to "i",
+        "haptic_level" to "i",
+        "language" to "s", "reply_templates" to "s",
+        "quiet_apps" to "set",
+        // corners
+        "corners" to "s", "corners_on" to "b", "corners_paused" to "b", "corner_hints" to "b", "hint_color" to "i",
+        "hint_alpha" to "i", "extra_dim" to "b", "corner_landscape" to "b", "corner_haptic" to "b",
+        "corner_off_apps" to "set", "corners_intro" to "b", "tab" to "i"
     )
+
+    /** Corners remember the last brightness/volume level per action under `last_<act.id>`. */
+    internal fun kindOf(key: String): String? {
+        KINDS[key]?.let { return it }
+        if (key.startsWith(LAST_PREFIX)) {
+            val id = key.removePrefix(LAST_PREFIX)
+            if (Corners.Act.values().any { it.id == id }) return "i"
+        }
+        return null
+    }
+
     private val io = Executors.newSingleThreadExecutor()
     private val main by lazy { Handler(Looper.getMainLooper()) }
 
@@ -44,11 +63,15 @@ object Backup {
 
     fun fileName(): String = "glint-backup-" + SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) + ".json"
 
-    /** Main thread: a snapshot of the current setup. */
-    fun toJson(c: Context): String {
+    /**
+     * Pure snapshot builder, so backup/restore round-trips can be tested without Android.
+     * Only keys in the backup schema are written; internal keys never leave the phone.
+     */
+    internal fun snapshot(glows: List<Glow>, prefs: Map<String, *>, appVersion: String?,
+                          created: String = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ", Locale.US).format(Date())): String {
         val settings = JSONObject()
-        for ((k, v) in Prefs.raw().all) {
-            if (k in SKIP) continue
+        for ((k, v) in prefs) {
+            if (kindOf(k) == null || v == null) continue
             when (v) {
                 is Boolean, is Int, is String -> settings.put(k, v)
                 is Long -> settings.put(k, v)
@@ -56,15 +79,20 @@ object Backup {
                 is Set<*> -> settings.put(k, JSONArray(v.map { it.toString() }))
             }
         }
-        val version = runCatching { c.packageManager.getPackageInfo(c.packageName, 0).versionName }.getOrNull()
         return JSONObject()
             .put("format", FORMAT)
             .put("version", 1)
-            .put("app", version ?: "")
-            .put("created", SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ", Locale.US).format(Date()))
-            .put("glows", JSONArray(Store.all().map { it.toJson() }))
+            .put("app", appVersion ?: "")
+            .put("created", created)
+            .put("glows", JSONArray(glows.map { it.toJson() }))
             .put("settings", settings)
             .toString(2)
+    }
+
+    /** Main thread: a snapshot of the current setup. */
+    fun toJson(c: Context): String {
+        val version = runCatching { c.packageManager.getPackageInfo(c.packageName, 0).versionName }.getOrNull()
+        return snapshot(Store.all(), Prefs.raw().all, version)
     }
 
     /** Saves to [uri] in the background; [done] runs on the main thread with true when it worked. */
@@ -115,7 +143,7 @@ object Backup {
         val o = runCatching { JSONObject(text) }.getOrNull() ?: return null
         if (o.optString("format") != FORMAT) return null
         val arr = o.opt("glows") as? JSONArray ?: return null
-        if (arr.length() == 0) return null
+        if (o.has("version") && o.optInt("version", 0) > 1) return null
         val glows = ArrayList<Glow>()
         val ids = HashSet<String>()
         val packages = HashSet<String>()
@@ -150,7 +178,7 @@ object Backup {
         when (val s = o.opt("settings")) {
             null -> {}
             is JSONObject -> for (k in s.keys()) {
-                val kind = KINDS[k] ?: continue
+                val kind = kindOf(k) ?: continue
                 val v = s.get(k)
                 // a setting of the wrong kind would crash Glint later: refuse the whole file
                 settings[k] = when (kind) {
@@ -163,11 +191,19 @@ object Backup {
                         }
                         if (k == "wake_bri" && i !in 1..100) return null
                         if (k == "stay_on" && i !in 3..120) return null
+                        if ((k == "quiet_start" || k == "quiet_end") && i !in 0..1439) return null
+                        if (k == "hint_color" && i !in 0..3) return null
+                        if (k == "hint_alpha" && i !in 10..100) return null
+                        if (k == "tab" && i !in 0..2) return null
+                        if (k == "haptic_level" && i !in 0..2) return null
+                        if (k.startsWith(LAST_PREFIX) && i !in -1..100) return null
                         i
                     }
                     "s" -> {
                         val textValue = v as? String ?: return null
                         if (k == "language" && textValue !in setOf(L.SYSTEM, L.EN, L.SW)) return null
+                        if (k == "reply_templates" && textValue.lines().count { it.isNotBlank() } > 5) return null
+                        if (k == "corners" && Corners.parse(textValue) == null) return null
                         textValue
                     }
                     else -> {
@@ -185,6 +221,7 @@ object Backup {
 
     /** Main thread: replaces the current setup with a checked backup. */
     fun apply(p: Parsed): Result {
+        val wasPaused = Prefs.paused
         val e = Prefs.raw().edit()
         for ((k, v) in p.settings) {
             @Suppress("UNCHECKED_CAST")
@@ -195,8 +232,15 @@ object Backup {
                 is Set<*> -> e.putStringSet(k, v as Set<String>)
             }
         }
+        // Timed pauses are transient and never travel in a backup; don't let an old timer
+        // immediately undo a restored paused/resumed state.
+        e.putLong("paused_until", 0L)
         e.apply()
         Store.replaceAll(p.glows)
+        Corners.reload()
+        GlowController.checkPause()
+        // Restored "paused" hides anything currently lit; resuming is handled by the caller's rescan.
+        if (Prefs.paused && wasPaused != Prefs.paused) GlowController.setPaused(true)
         return Result(p.glows.size, p.glows.flatMap { it.pkgs }.distinct().count { !Apps.installed(it) })
     }
 }

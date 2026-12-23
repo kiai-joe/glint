@@ -15,6 +15,7 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 
+
 object Anims {
     private val hsv = FloatArray(3)
 
@@ -174,10 +175,28 @@ object GlowPainter {
     private val shineCols = IntArray(STOPS)
     private val hazeCols = IntArray(STOPS)
 
+    /**
+     * Per-view memory of the last frame's shaders. When a glow's colours and geometry are the same
+     * as last frame (a steady glow, battery saver, a paused preview), the shaders are reused instead
+     * of rebuilt. Animated glows change every frame, so they still get fresh shaders. Each view
+     * keeps its own [Slot], so nothing is shared between glows and nothing can be picked up wrongly.
+     */
+    class Slot {
+        internal val cols = IntArray(STOPS)
+        internal val hazeCols = IntArray(STOPS)
+        internal val shineCols = IntArray(STOPS)
+        internal val geo = FloatArray(4)
+        internal var edge = -1
+        internal var along: Shader? = null
+        internal var haze: Shader? = null
+        internal var shine: Shader? = null
+    }
+
     fun draw(
         cv: Canvas, edge: Int, edgeLine: Float, start: Float, len: Float,
         thick: Float, bloom: Float, color: Int, anim: String, t: Float,
-        boost: Float = 1f, @Suppress("UNUSED_PARAMETER") segs: Int = 0, age: Float = 99f
+        boost: Float = 1f, @Suppress("UNUSED_PARAMETER") segs: Int = 0, age: Float = 99f,
+        slot: Slot? = null
     ) {
         val base = Anims.raw(anim, t) * boost
         val flashing = age < 0.9f
@@ -203,31 +222,52 @@ object GlowPainter {
         if (peak <= 0.02f) return
         // the haze reaches further when the light is brighter, like a real glow
         val reachNow = reach * (0.7f + 0.3f * peak)
+        val inEnd = edgeLine + inward * reachNow
 
         val a0x = if (vertical) edgeLine else start
         val a0y = if (vertical) start else edgeLine
         val a1x = if (vertical) edgeLine else start + len
         val a1y = if (vertical) start + len else edgeLine
-        fun along(c: IntArray) = LinearGradient(a0x, a0y, a1x, a1y, c, pos, Shader.TileMode.CLAMP)
 
-        // 1. haze: colour along the bar x fade-out going inward
-        val inEnd = edgeLine + inward * reachNow
-        val across = if (vertical)
-            LinearGradient(edgeLine, 0f, inEnd, 0f, HAZE_A, HAZE_P, Shader.TileMode.CLAMP)
-        else
-            LinearGradient(0f, edgeLine, 0f, inEnd, HAZE_A, HAZE_P, Shader.TileMode.CLAMP)
-        haze.shader = ComposeShader(across, along(hazeCols), PorterDuff.Mode.MULTIPLY)
+        // same picture as last frame for this view: reuse its shaders
+        val reuse = slot != null && slot.along != null && slot.edge == edge &&
+            slot.geo[0] == edgeLine && slot.geo[1] == inEnd && slot.geo[2] == start && slot.geo[3] == len &&
+            slot.cols.contentEquals(cols) && slot.hazeCols.contentEquals(hazeCols) && slot.shineCols.contentEquals(shineCols)
+        val along: Shader
+        val hazeShader: Shader
+        val shineShader: Shader
+        if (reuse) {
+            along = slot!!.along!!; hazeShader = slot.haze!!; shineShader = slot.shine!!
+        } else {
+            along = LinearGradient(a0x, a0y, a1x, a1y, cols, pos, Shader.TileMode.CLAMP)
+            // 1. haze: colour along the bar x fade-out going inward
+            val across = if (vertical)
+                LinearGradient(edgeLine, 0f, inEnd, 0f, HAZE_A, HAZE_P, Shader.TileMode.CLAMP)
+            else
+                LinearGradient(0f, edgeLine, 0f, inEnd, HAZE_A, HAZE_P, Shader.TileMode.CLAMP)
+            hazeShader = ComposeShader(across,
+                LinearGradient(a0x, a0y, a1x, a1y, hazeCols, pos, Shader.TileMode.CLAMP), PorterDuff.Mode.MULTIPLY)
+            shineShader = LinearGradient(a0x, a0y, a1x, a1y, shineCols, pos, Shader.TileMode.CLAMP)
+            if (slot != null) {
+                cols.copyInto(slot.cols); hazeCols.copyInto(slot.hazeCols); shineCols.copyInto(slot.shineCols)
+                slot.geo[0] = edgeLine; slot.geo[1] = inEnd; slot.geo[2] = start; slot.geo[3] = len
+                slot.edge = edge
+                slot.along = along; slot.haze = hazeShader; slot.shine = shineShader
+            }
+        }
+
+        haze.shader = hazeShader
         rect(vertical, edgeLine, inEnd, start, start + len)
         cv.drawRect(r, haze)
 
         // 2. the bar itself, on the edge
-        line.shader = along(cols)
+        line.shader = along
         rect(vertical, edgeLine, edgeLine + inward * thick, start, start + len)
         cv.drawRoundRect(r, thick, thick, line)
 
         // 3. a hot, near-white core so it reads as one lit tube
         val core = maxOf(thick * 0.38f, 1f)
-        shine.shader = along(shineCols)
+        shine.shader = shineShader
         rect(vertical, edgeLine, edgeLine + inward * core, start, start + len)
         cv.drawRoundRect(r, core, core, shine)
     }

@@ -1,0 +1,683 @@
+package app.glint
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.provider.Settings
+import android.view.Gravity
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.TextView
+
+/**
+ * What stops Glint working properly right now, most important first. Shared by the status
+ * chip, the warning card on the Glows tab and the Settings tab, so they always agree.
+ */
+object Health {
+    enum class Kind { NOTIFICATIONS, DRAW, LOCK, BATTERY }
+
+    data class Issue(val kind: Kind, val icon: Int, val title: String, val body: String, val action: String)
+
+    fun issues(c: Context): List<Issue> {
+        val out = ArrayList<Issue>()
+        if (!GlowController.hasNotificationAccess())
+            out.add(Issue(Kind.NOTIFICATIONS, R.drawable.lc_bell, "Glint can't see notifications",
+                "Without notification access nothing can glow.", "Allow"))
+        if (!GlowController.canDraw())
+            out.add(Issue(Kind.DRAW, R.drawable.lc_smartphone, "Glows can't be drawn",
+                "Allow Glint to display over other apps so glows can appear on the edge.", "Allow"))
+        if (Prefs.lockGlow && !LockOverlay.enabled(c))
+            out.add(Issue(Kind.LOCK, R.drawable.lc_lock, "Lock-screen glows are off",
+                "Android switched this setting off. Until it's back on, glows wait until you unlock.", "Turn on"))
+        if (Reliability.state(c).restricted)
+            out.add(Issue(Kind.BATTERY, R.drawable.lc_battery_low, "Android is holding Glint back",
+                "Battery limits can stop glows from appearing. Allow unrestricted battery use.", "Fix"))
+        return out
+    }
+
+    /** Opens whatever fixes [i]. */
+    fun fix(a: Activity, i: Issue) {
+        when (i.kind) {
+            Kind.NOTIFICATIONS, Kind.DRAW -> a.startActivity(Intent(a, PermissionsActivity::class.java))
+            Kind.LOCK -> LockOverlay.explain(a)
+            Kind.BATTERY -> runCatching { a.startActivity(Reliability.appInfoIntent(a)) }
+        }
+    }
+}
+
+/** Where along its edge a glow sits, in words: "left edge, top third". */
+fun Glow.placeName(): String {
+    val mid = position + length / 2f
+    val part = if (edge < 2) when {
+        mid < 0.36f -> "top"
+        mid > 0.64f -> "bottom"
+        else -> "middle"
+    } else when {
+        mid < 0.36f -> "left"
+        mid > 0.64f -> "right"
+        else -> "centre"
+    }
+    return tr(Glow.EDGES[edge.coerceIn(0, 3)].lowercase()) + ", " + tr(part)
+}
+
+/** A tiny phone outline with a short bar where the glow sits: the app row's "where is it" at a glance. */
+class EdgeThumb(c: Context) : View(c) {
+    var glow: Glow? = null
+        set(v) { field = v; invalidate() }
+    private val frame = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = C.LINE_STRONG }
+    private val bar = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val r = RectF()
+
+    init {
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    override fun onDraw(cv: Canvas) {
+        val g = glow ?: return
+        val d = resources.displayMetrics.density
+        frame.strokeWidth = 1.5f * d
+        val inset = 2f * d
+        r.set(inset, inset, width - inset, height - inset)
+        cv.drawRoundRect(r, 5f * d, 5f * d, frame)
+        bar.color = if (g.enabled) g.color else C.FAINT
+        val t = 3f * d
+        val vertical = g.edge < 2
+        val span = if (vertical) r.height() else r.width()
+        val a = (if (vertical) r.top else r.left) + span * g.position
+        val b = a + (span * g.length).coerceAtLeast(4f * d)
+        when (g.edge) {
+            0 -> cv.drawRoundRect(r.left - t / 2, a, r.left + t / 2, b, t, t, bar)
+            1 -> cv.drawRoundRect(r.right - t / 2, a, r.right + t / 2, b, t, t, bar)
+            2 -> cv.drawRoundRect(a, r.top - t / 2, b, r.top + t / 2, t, t, bar)
+            else -> cv.drawRoundRect(a, r.bottom - t / 2, b, r.bottom + t / 2, t, t, bar)
+        }
+    }
+}
+
+/** The Settings tab: each group opens its own page and shows what it's set to now. */
+class SettingsTab(private val a: Page) {
+    private val ui = a.ui
+    val view: LinearLayout = ui.vbox()
+    private val subs = HashMap<String, TextView>()
+    private lateinit var statusTrail: TextView
+
+    init { build() }
+
+    private fun dp(v: Int) = a.dp(v)
+
+    private fun row(card: Card, key: String, icon: Int, title: String, open: () -> Unit) {
+        val r = ui.item(icon, title, " ", ui.chevron(), onClick = open)
+        r.findViewWithTag<TextView>("sub")?.let { subs[key] = it }
+        card.add(r)
+    }
+
+    private fun page(key: String) = a.startActivity(SettingsActivity.intent(a, key))
+
+    private fun build() {
+        view.addView(ui.display(tr("Settings"), 32f), lin(top = dp(14), bottom = dp(2)))
+
+        view.addView(ui.section("How glows behave"))
+        val g = ui.card()
+        row(g, "opening", R.drawable.lc_chevrons_right, "Opening & reading") { page("opening") }
+        row(g, "quiet", R.drawable.lc_moon, "Quiet") { page("quiet") }
+        row(g, "lock", R.drawable.lc_lock, "Lock screen & screen off") { page("lock") }
+        row(g, "battery", R.drawable.lc_battery_charging, "Battery") { page("battery") }
+        view.addView(g)
+
+        view.addView(ui.section("Messages"))
+        val m = ui.card()
+        row(m, "templates", R.drawable.lc_reply, "Reply templates") { SettingsActions.editTemplates(a) { refresh() } }
+        row(m, "history", R.drawable.lc_history, "History") { page("history") }
+        view.addView(m)
+
+        view.addView(ui.section("Glint"))
+        val s = ui.card()
+        statusTrail = ui.text("", 13f, C.WARN, F.medium).apply { setPadding(dp(8), 0, dp(4), 0) }
+        s.add(ui.item(R.drawable.lc_shield_check, "Status & permissions", null,
+            ui.hbox().apply { gravity = Gravity.CENTER_VERTICAL; addView(statusTrail); addView(ui.chevron()) }) {
+            a.startActivity(Intent(a, PermissionsActivity::class.java))
+        })
+        row(s, "backup", R.drawable.lc_download, "Backup & restore") { page("backup") }
+        row(s, "access", R.drawable.lc_accessibility, "Display & accessibility") { page("access") }
+        row(s, "language", R.drawable.lc_languages, "Language") { SettingsActions.chooseLanguage(a) }
+        row(s, "tour", R.drawable.lc_sparkles, "Walkthrough") {
+            a.startActivity(Intent(a, WalkthroughActivity::class.java).putExtra("replay", true))
+        }
+        view.addView(s)
+        view.addView(ui.dim(trf("Glint %s · free, all of it · no internet permission", SettingsActions.versionName(a)), 12f)
+            .apply { gravity = Gravity.CENTER }, lin(top = dp(20)))
+        refresh()
+    }
+
+    private fun set(key: String, text: String, warn: Boolean = false) {
+        subs[key]?.apply { this.text = text; setTextColor(if (warn) C.WARN else C.DIM) }
+    }
+
+    fun refresh() {
+        val open = when {
+            Prefs.tapToOpen && Prefs.swipeToOpen -> tr("Tap or swipe")
+            Prefs.tapToOpen -> tr("Tap")
+            Prefs.swipeToOpen -> tr("Swipe in")
+            else -> tr("Opening is off")
+        }
+        set("opening", if (Prefs.clearAfterReading) open + " · " + tr("cleared after reading") else open)
+
+        val q = ArrayList<String>()
+        if (Prefs.quietHours) q.add(SettingsActions.timeLabel(a, Prefs.quietStart) + "–" + SettingsActions.timeLabel(a, Prefs.quietEnd))
+        val apps = Prefs.quietApps.count { Apps.installed(it) }
+        if (apps > 0) q.add(trf(if (apps == 1) "%d app" else "%d apps", apps))
+        if (Prefs.nightDim && Prefs.quietHours) q.add(tr("dim at night"))
+        set("quiet", if (q.isEmpty()) tr("Off") else q.joinToString(" · "))
+
+        val lockOn = LockOverlay.enabled(a)
+        when {
+            Prefs.lockGlow && !lockOn -> set("lock", tr("Off · needs turning on"), warn = true)
+            !Prefs.lockGlow -> set("lock", tr("Hidden while locked") + if (Prefs.wake) " · " + tr("wakes the screen") else "")
+            else -> set("lock", tr("Glows on the lock screen") + if (Prefs.wake) " · " + tr("wakes the screen") else "")
+        }
+
+        val rel = Reliability.state(a)
+        when {
+            rel.restricted -> set("battery", tr("Restricted · tap to fix"), warn = true)
+            Prefs.batterySaver -> set("battery", tr("Steady glows when the phone saves power"))
+            else -> set("battery", tr("Glows always animate"))
+        }
+
+        set("templates", SettingsActions.templatesSummary().ifEmpty { tr("None") })
+        set("history", tr(if (Prefs.historyOn) "On · kept on this phone only" else "Off · nothing is kept"))
+        set("backup", tr("Save or bring back your setup"))
+        val acc = ArrayList<String>()
+        if (Prefs.reduceMotion) acc.add(tr("steady glows"))
+        if (Prefs.highContrast) acc.add(tr("higher contrast"))
+        if (Prefs.wideTouch) acc.add(tr("easier to tap"))
+        acc.add(when (Prefs.hapticLevel) { 0 -> tr("no vibration"); 2 -> tr("strong vibration"); else -> tr("light vibration") })
+        set("access", acc.joinToString(" · ").replaceFirstChar { it.uppercase(L.locale()) })
+        set("language", when (Prefs.language) { L.EN -> "English"; L.SW -> "Kiswahili"; else -> tr("System") })
+        set("tour", tr("A quick tour of what Glint can do"))
+
+        val n = Health.issues(a).size
+        statusTrail.text = if (n == 0) tr("All set") else trf("%d to fix", n)
+        statusTrail.setTextColor(if (n == 0) C.OK else C.WARN)
+    }
+}
+
+/** Dialogs and helpers the Settings tab and its pages share. */
+object SettingsActions {
+    fun versionName(c: Context): String =
+        runCatching { c.packageManager.getPackageInfo(c.packageName, 0).versionName }.getOrNull() ?: ""
+
+    fun clockAt(c: Context, at: Long): String = android.text.format.DateFormat.getTimeFormat(c).format(java.util.Date(at))
+
+    fun timeLabel(c: Context, minute: Int): String {
+        val cal = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, minute / 60)
+            set(java.util.Calendar.MINUTE, minute % 60)
+            set(java.util.Calendar.SECOND, 0)
+        }
+        return android.text.format.DateFormat.getTimeFormat(c).format(cal.time)
+    }
+
+    fun templatesSummary(): String {
+        val joined = Prefs.replyTemplates.joinToString(" · ")
+        return if (joined.length <= 40) joined else joined.take(38).trimEnd() + "…"
+    }
+
+    /** The canned replies shown above the reply box: one per line, up to five. */
+    fun editTemplates(a: Activity, done: () -> Unit) {
+        val input = android.widget.EditText(a).apply {
+            setText(Prefs.replyTemplates.joinToString("\n"))
+            minLines = 3; maxLines = 6
+            setSingleLine(false)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                    android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                    android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            setSelection(text?.length ?: 0)
+        }
+        val pad = a.dp(24)
+        val wrap = android.widget.FrameLayout(a).apply { setPadding(pad, pad / 2, pad, 0) }
+        wrap.addView(input, android.widget.FrameLayout.LayoutParams(
+            android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.WRAP_CONTENT))
+        android.app.AlertDialog.Builder(a)
+            .setTitle(tr("Reply templates"))
+            .setMessage(tr("One reply per line, up to five. They appear above the reply box."))
+            .setView(wrap)
+            .setPositiveButton(tr("Save")) { _, _ ->
+                Prefs.replyTemplates = input.text?.toString()?.split('\n').orEmpty()
+                done()
+            }
+            .setNegativeButton(tr("Cancel"), null)
+            .show()
+    }
+
+    /** English, Kiswahili, or whatever the phone uses. The screen redraws in the new language. */
+    fun chooseLanguage(a: Activity) {
+        val codes = arrayOf(L.SYSTEM, L.EN, L.SW)
+        val names = arrayOf(tr("System"), "English", "Kiswahili")
+        android.app.AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(tr("Language"))
+            .setSingleChoiceItems(names, codes.indexOf(Prefs.language).coerceAtLeast(0)) { d, which ->
+                Prefs.language = codes[which]
+                d.dismiss()
+                a.recreate()
+            }
+            .setNegativeButton(tr("Cancel"), null)
+            .show()
+    }
+
+    /** Sends people to wherever Android lets them lift Glint's battery limits. */
+    fun fixReliability(a: Activity) {
+        val s = Reliability.state(a)
+        val intent = if (!s.restricted && !s.optimized) Reliability.ignoreBatteryIntent(a) else Reliability.appInfoIntent(a)
+        runCatching { a.startActivity(intent) }.onFailure {
+            if (!s.optimized) runCatching {
+                a.startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }
+        }
+    }
+}
+
+/** One settings group on its own page: opened from the Settings tab with the group's key. */
+class SettingsActivity : Page() {
+
+    private lateinit var key: String
+    private val refreshers = ArrayList<() -> Unit>()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        key = intent.getStringExtra(EXTRA) ?: "opening"
+        val root = ui.vbox()
+        val title = when (key) {
+            "quiet" -> "Quiet"
+            "lock" -> "Lock screen & screen off"
+            "battery" -> "Battery"
+            "history" -> "History"
+            "backup" -> "Backup & restore"
+            "access" -> "Display & accessibility"
+            else -> "Opening & reading"
+        }
+        root.addView(ui.back(this, title = tr(title), size = 26f))
+        when (key) {
+            "quiet" -> quiet(root)
+            "lock" -> lock(root)
+            "battery" -> battery(root)
+            "history" -> history(root)
+            "backup" -> backup(root)
+            "access" -> access(root)
+            else -> opening(root)
+        }
+        scaffold(root)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshers.forEach { it() }
+    }
+
+    private fun opening(root: LinearLayout) {
+        root.addView(ui.section("Opening a glow"))
+        val o = ui.card()
+        val by = when { Prefs.tapToOpen && Prefs.swipeToOpen -> 2; Prefs.swipeToOpen -> 1; Prefs.tapToOpen -> 0; else -> -1 }
+        o.add(choiceItem(R.drawable.lc_pointer, "Open a glow by", listOf("Tap", "Swipe in", "Both"), by, { i ->
+            when (i) {
+                0 -> "A tap opens it. Swiping it does nothing."
+                1 -> "Swipe it inward to open it. Taps are ignored, so typing near the edge never opens it by accident."
+                2 -> "A tap or a swipe inward opens it."
+                else -> "Opening is off. Pick one to turn it back on."
+            }
+        }) { i -> Prefs.tapToOpen = i != 1; Prefs.swipeToOpen = i != 0 })
+        o.add(choiceItem(R.drawable.lc_sparkles, "When a message arrives", listOf("Just glow", "Open the panel"),
+            if (Prefs.openOnArrival) 1 else 0, { i ->
+                if (i == 1) "A new notification opens its panel straight away, while the phone is unlocked."
+                else "A new notification only glows. Open it when you're ready."
+            }) { i -> Prefs.openOnArrival = i == 1 })
+        root.addView(o)
+
+        root.addView(ui.section("After you read"))
+        val r = ui.card()
+        r.add(toggleItem(R.drawable.lc_check_check, "Clear the glow",
+            "Once you've opened a panel, what you saw is cleared.",
+            "Messages stay until you clear them, or read them in their own app.",
+            read = { Prefs.clearAfterReading }, write = { Prefs.clearAfterReading = it }))
+        // belongs to the row above: set in a little, so it reads as part of it
+        r.add(toggleItem(null, "From the notification shade too",
+            "Messages you reply to, open or clear in Glint also leave the notification shade.",
+            "The notification shade keeps its own copy until you clear it there.",
+            read = { Prefs.clearShadeOnReply }, write = { Prefs.clearShadeOnReply = it }).apply {
+                setPadding(paddingLeft + dp(54), paddingTop, paddingRight, paddingBottom)
+            })
+        r.add(toggleItem(R.drawable.lc_x, "Double-tap to clear",
+            "Tap a glow twice to clear it, with 5 seconds to undo. A single tap opens a moment later.",
+            "Taps open instantly, as usual.",
+            read = { Prefs.doubleTap }, write = { Prefs.doubleTap = it }))
+        root.addView(r)
+        root.addView(ui.para("Glow in the way? Press and hold it, then slide it along the edge. It stays where you leave it. Pull an open panel further in and it becomes a bubble you can park anywhere."))
+    }
+
+    private fun quiet(root: LinearLayout) {
+        // pause right now
+        val pauseNote = ui.dim("", 13.5f)
+        val pause = ui.hbox()
+        fun pauseText() {
+            val until = GlowController.pausedUntil()
+            pauseNote.text = when {
+                until > 0 -> trf("Glows are paused until %s.", SettingsActions.clockAt(this, until))
+                Prefs.paused -> tr("Glows are paused.")
+                else -> tr("Need a break? Pause every glow for a while.")
+            }
+            pause.removeAllViews()
+            if (Prefs.paused) pause.addView(ui.button("Resume glows", iconRes = R.drawable.lc_play) {
+                GlowController.pauseUntil(0L); pauseText() }, lin(MATCH, WRAP))
+            else {
+                pause.addView(ui.button("Pause 1 h", primary = false, iconRes = R.drawable.lc_pause) {
+                    GlowController.pauseUntil(System.currentTimeMillis() + 3600_000L); pauseText()
+                }, lin(0, WRAP, 1f, end = dp(6)))
+                pause.addView(ui.button("Until morning", primary = false, iconRes = R.drawable.lc_moon) {
+                    GlowController.pauseUntil(Rules.nextMorning()); pauseText()
+                }, lin(0, WRAP, 1f, start = dp(6)))
+            }
+        }
+        root.addView(pauseNote, lin(top = dp(6)))
+        root.addView(pause, lin(top = dp(12)))
+        refreshers.add { pauseText() }
+
+        root.addView(ui.section("When it's quiet"))
+        val timeline = QuietTimeline(this)
+        root.addView(ui.vbox().apply {
+            setPadding(dp(16), dp(14), dp(16), dp(10))
+            background = GradientDrawable().apply { cornerRadius = dpf(22f); setColor(C.SURFACE) }
+            addView(timeline, lin(MATCH, dp(44)))
+        }, lin(bottom = dp(10)))
+        timeline.describe()
+        val c = ui.card()
+        val startV = ui.text(SettingsActions.timeLabel(this, Prefs.quietStart), 14f, C.DIM, F.medium)
+        val endV = ui.text(SettingsActions.timeLabel(this, Prefs.quietEnd), 14f, C.DIM, F.medium)
+        val startRow = ui.item(R.drawable.lc_clock, "Starts", null, startV) { pickTime(true) { startV.text = it; timeline.describe() } }
+        val endRow = ui.item(R.drawable.lc_clock, "Ends", null, endV) { pickTime(false) { endV.text = it; timeline.describe() } }
+        fun show(v: Boolean) { startRow.visibility = if (v) View.VISIBLE else View.GONE; endRow.visibility = startRow.visibility; c.tidyDividers() }
+        c.add(toggleItem(R.drawable.lc_moon, "Quiet hours",
+            "Glows still light up, but the screen stays dark and panels don't open.",
+            "Any glow can wake the screen and open its panel.",
+            read = { Prefs.quietHours }, write = { Prefs.quietHours = it; show(it); timeline.describe() }))
+        c.add(startRow); c.add(endRow)
+        show(Prefs.quietHours)
+
+        val appsTrail = ui.text("", 14f, C.TEXT, F.medium).apply { setPadding(dp(10), 0, dp(4), 0) }
+        val apps = ui.item(R.drawable.lc_tv_play, "While you use certain apps", " ",
+            ui.hbox().apply { gravity = Gravity.CENTER_VERTICAL; addView(appsTrail); addView(ui.chevron()) }) {
+            startActivity(Intent(this, QuietActivity::class.java))
+        }
+        val appsSub: TextView? = apps.findViewWithTag("sub")
+        c.add(apps)
+        refreshers.add {
+            val q = Prefs.quietApps.filter { Apps.installed(it) }
+            val held = GlowController.heldIds().size
+            appsTrail.text = if (q.isEmpty()) tr("Set up") else trf(if (q.size == 1) "%d app" else "%d apps", q.size)
+            appsSub?.text = when {
+                held > 0 -> trf(if (held == 1) "%d glow is waiting until you leave." else "%d glows are waiting until you leave.", held)
+                q.isNotEmpty() && !Quiet.hasAccess(this) -> tr("Needs usage access to work. Tap to allow it.")
+                else -> tr("Glows wait until you leave. Handy for videos and games.")
+            }
+        }
+        root.addView(c)
+
+        root.addView(ui.section("Gentler"))
+        val g = ui.card()
+        g.add(toggleItem(R.drawable.lc_moon, "Dim glows at night",
+            "While quiet hours hold the screen, glows draw at about half strength.",
+            "Glows keep their full brightness around the clock.",
+            read = { Prefs.nightDim }, write = { Prefs.nightDim = it }))
+        g.add(toggleItem(R.drawable.lc_sun, "Only priority glows wake the screen",
+            "Other glows still light up, but the screen stays dark. Set priority on each glow.",
+            "Any glow can wake the screen for a new notification.",
+            read = { Prefs.wakeOnlyPriority }, write = { Prefs.wakeOnlyPriority = it }))
+        root.addView(g)
+    }
+
+    private fun access(root: LinearLayout) {
+        root.addView(ui.section("Text"))
+        val t = ui.card()
+        val scale = resources.configuration.fontScale
+        t.add(ui.item(R.drawable.lc_info, "Text size",
+            trf("Glint follows your phone's text size, now %d%%. Change it in Android's display settings.", (scale * 100).toInt()),
+            ui.lucide(R.drawable.lc_external_link, 18, C.DIM)) {
+            runCatching { startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS)) }
+        })
+        // a live sample of how big text is right now
+        t.add(ui.vbox().apply {
+            setPadding(dp(16), dp(12), dp(16), dp(16))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            addView(ui.text("Amina", 15.5f, C.TEXT, F.medium))
+            addView(ui.dim("Are you coming tonight?", 13.5f))
+        })
+        t.add(toggleItem(R.drawable.lc_sun, "Higher contrast",
+            "Secondary text and lines are brighter, so they're easier to read.",
+            "The usual, softer greys.",
+            read = { Prefs.highContrast }, write = { Prefs.highContrast = it; C.contrast = it; recreate() }))
+        root.addView(t)
+
+        root.addView(ui.section("Glows"))
+        val g = ui.card()
+        g.add(toggleItem(R.drawable.lc_pause, "Reduce motion",
+            "Glows hold a steady line instead of moving.",
+            "Glows animate, unless the phone is saving power.",
+            read = { Prefs.reduceMotion }, write = { Prefs.reduceMotion = it; GlowController.refreshPower() }))
+        g.add(toggleItem(R.drawable.lc_pointer, "Easier to tap glows",
+            "A wider touch area along each glow. The light itself looks the same.",
+            "The usual touch area, so it stays out of the way of typing near the edge.",
+            read = { Prefs.wideTouch }, write = { Prefs.wideTouch = it; GlowController.refit() }))
+        g.add(toggleItem(R.drawable.lc_audio_lines, "Announce glows",
+            "With TalkBack on, a new glow is read out, such as \"WhatsApp glowing, 3 new\".",
+            "Glows light silently, even with TalkBack on.",
+            read = { Prefs.announce }, write = { Prefs.announce = it }))
+        root.addView(g)
+
+        root.addView(ui.section("Vibration"))
+        val v = ui.card()
+        v.add(choiceItem(R.drawable.lc_zap, "Strength", listOf("Off", "Light", "Strong"), Prefs.hapticLevel, { i ->
+            when (i) {
+                0 -> "No vibration anywhere in Glint, including corners."
+                2 -> "Firmer ticks and clicks, easier to feel."
+                else -> "Short, gentle ticks and clicks."
+            }
+        }) { i -> Prefs.hapticLevel = i; Haptics.click(this) })
+        root.addView(v)
+    }
+
+    private fun pickTime(start: Boolean, done: (String) -> Unit) {
+        val value = if (start) Prefs.quietStart else Prefs.quietEnd
+        android.app.TimePickerDialog(this, { _, hour, minute ->
+            val m = hour * 60 + minute
+            if (start) Prefs.quietStart = m else Prefs.quietEnd = m
+            done(SettingsActions.timeLabel(this, m))
+        }, value / 60, value % 60, android.text.format.DateFormat.is24HourFormat(this)).show()
+    }
+
+    private fun lock(root: LinearLayout) {
+        root.addView(ui.section("Lock screen"))
+        val l = ui.card()
+        val lockAction = ui.text("", 14f, C.TEXT, F.medium).apply { setPadding(dp(10), 0, dp(4), 0) }
+        val over = ui.item(R.drawable.lc_shield_check, "Show glows over the lock screen", " ",
+            ui.hbox().apply { gravity = Gravity.CENTER_VERTICAL; addView(lockAction); addView(ui.chevron()) }) { LockOverlay.explain(this) }
+        val lockSub: TextView? = over.findViewWithTag("sub")
+        l.add(over)
+        refreshers.add {
+            val on = LockOverlay.enabled(this)
+            lockAction.text = tr(if (on) "On" else "Turn on")
+            lockAction.setTextColor(if (on) C.OK else C.ACCENT)
+            lockSub?.text = tr(if (on) "Glows sit right on your lock screen. Tap one to unlock and read it."
+                else "Uses an accessibility switch that only draws; it doesn't read your screen.")
+        }
+        l.add(toggleItem(R.drawable.lc_lock, "Glow on the lock screen",
+            "Lit glows show while the phone is locked.",
+            "Glows stay hidden while the phone is locked and come back when you unlock.",
+            read = { Prefs.lockGlow }, write = {
+                Prefs.lockGlow = it
+                GlowController.lockChanged()
+                if (it && !LockOverlay.enabled(this)) LockOverlay.explain(this)
+            }))
+        root.addView(l)
+
+        root.addView(ui.section("Screen off"))
+        val w = ui.card()
+        w.add(toggleItem(R.drawable.lc_sun, "Wake for new notifications",
+            "If the screen is off, it lights up dimly for a moment. Stays dark in a pocket.",
+            "The screen stays off. You'll see the glow the next time you turn it on.",
+            read = { Prefs.wake }, write = {
+                Prefs.wake = it
+                if (it && !LockOverlay.enabled(this) && !LockAccess.ready(this)) startActivity(Intent(this, PermissionsActivity::class.java))
+            }))
+        w.add(sliderItem(R.drawable.lc_sparkles, "Brightness", 1, 60, Prefs.wakeBrightness, { "$it%" }) { Prefs.wakeBrightness = it })
+        w.add(sliderItem(R.drawable.lc_timer, "Stay on for", 5, 60, Prefs.stayOnSec, { trf("%d s", it) }) { Prefs.stayOnSec = it })
+        w.add(toggleItem(R.drawable.lc_clock, "Show the clock", null, null, read = { Prefs.showClock }, write = { Prefs.showClock = it }))
+        root.addView(w)
+    }
+
+    private fun battery(root: LinearLayout) {
+        root.addView(ui.section("Running in the background"))
+        val b = ui.card()
+        val relAction = ui.text("", 14f, C.TEXT, F.medium).apply { setPadding(dp(10), 0, dp(4), 0) }
+        val rel = ui.item(R.drawable.lc_battery_charging, "Background reliability", " ",
+            ui.hbox().apply { gravity = Gravity.CENTER_VERTICAL; addView(relAction); addView(ui.chevron()) }) {
+            SettingsActions.fixReliability(this)
+        }
+        val relSub: TextView? = rel.findViewWithTag("sub")
+        b.add(rel)
+        refreshers.add {
+            val s = Reliability.state(this)
+            relSub?.text = tr(when {
+                s.restricted -> "Android has restricted Glint in the background. Open App info and allow unrestricted battery use."
+                !s.optimized -> "Battery optimisation may pause glows in the background."
+                else -> "Battery optimisation is off. Android is not holding Glint back."
+            })
+            relAction.text = tr(when { s.restricted -> "Open"; !s.optimized -> "Allow"; else -> "Ready" })
+            relAction.setTextColor(if (s.ok) C.OK else C.WARN)
+        }
+        root.addView(b)
+
+        root.addView(ui.section("Glows"))
+        val g = ui.card()
+        g.add(toggleItem(R.drawable.lc_battery_low, "Battery saver",
+            "Below 15% battery, or in power-saving mode, glows stop animating and show a steady line.",
+            "Glows always animate, whatever the battery level.",
+            read = { Prefs.batterySaver }, write = { Prefs.batterySaver = it; GlowController.refreshPower() }))
+        g.add(toggleItem(R.drawable.lc_rotate_cw_square, "Keep glows on their edge",
+            "Turn the phone sideways and each glow stays on the same physical edge of the phone.",
+            "Glows stick to the same side of the screen, whichever way the phone is turned.",
+            read = { Prefs.followRotation }, write = { Prefs.followRotation = it; GlowController.refit() }))
+        root.addView(g)
+    }
+
+    private fun history(root: LinearLayout) {
+        val c = ui.card()
+        val week = ui.item(R.drawable.lc_calendar, "This week", tr("Nothing this week"), ui.chevron()) {
+            startActivity(HistoryActivity.intent(this))
+        }
+        val weekSub: TextView? = week.findViewWithTag("sub")
+        fun show(v: Boolean) { week.visibility = if (v) View.VISIBLE else View.GONE; c.tidyDividers() }
+        c.add(toggleItem(R.drawable.lc_history, "Keep a history",
+            "A private log of what arrived, on this phone only. Codes and verification messages are never kept.",
+            "Nothing is written down. Turning it off also deletes the log.",
+            read = { Prefs.historyOn }, write = { v ->
+                Prefs.historyOn = v
+                show(v)
+                if (!v) History.clear(this) else History.weekSummary(this) { t -> weekSub?.text = t ?: tr("Nothing this week") }
+            }))
+        c.add(week)
+        show(Prefs.historyOn)
+        refreshers.add {
+            if (Prefs.historyOn) History.weekSummary(this) { t ->
+                if (!isFinishing && !isDestroyed) weekSub?.text = t ?: tr("Nothing this week")
+            }
+        }
+        root.addView(c, lin(top = dp(12)))
+    }
+
+    private fun backup(root: LinearLayout) {
+        val bk = ui.card()
+        bk.add(ui.item(R.drawable.lc_download, "Back up to a file",
+            "Saves your glows, groups, corners and settings to a file you choose. Nothing is uploaded.", ui.chevron()) {
+            val i = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("application/json").putExtra(Intent.EXTRA_TITLE, Backup.fileName())
+            runCatching { @Suppress("DEPRECATION") startActivityForResult(i, REQ_BACKUP) }
+        })
+        bk.add(ui.item(R.drawable.lc_upload, "Restore from a file",
+            "Brings back a backup, on this phone or a new one. Replaces your current setup.", ui.chevron()) {
+            android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(tr("Restore a backup?"))
+                .setMessage(tr("Your current glows, groups and settings will be replaced by the ones in the file."))
+                .setPositiveButton(tr("Choose file")) { _, _ ->
+                    val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                        .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain", "application/octet-stream"))
+                    runCatching { @Suppress("DEPRECATION") startActivityForResult(i, REQ_RESTORE) }
+                }
+                .setNegativeButton(tr("Cancel"), null)
+                .show()
+        })
+        root.addView(bk, lin(top = dp(12)))
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data
+        if (resultCode != RESULT_OK || uri == null) return
+        when (requestCode) {
+            REQ_BACKUP -> {
+                val wait = busy("Saving backup…")
+                Backup.write(this, uri) { ok ->
+                    wait.dismiss()
+                    toast(tr(if (ok) "Backup saved" else "Couldn't save the backup"))
+                }
+            }
+            REQ_RESTORE -> {
+                val wait = busy("Reading backup…")
+                Backup.read(this, uri) { parsed ->
+                    wait.dismiss()
+                    if (isFinishing || isDestroyed) return@read
+                    // nothing is touched unless the whole file checked out
+                    if (parsed == null) { toast(tr("That file isn't a Glint backup, or it's damaged. Nothing was changed.")); return@read }
+                    val before = Store.all().map { it.id }
+                    val r = Backup.apply(parsed)
+                    GlowController.syncAll(before)
+                    GlowController.refreshPower()
+                    GlowController.refit()
+                    GlowController.lockChanged()
+                    EdgeListener.rescan()
+                    toast(if (r.missingApps > 0) trf("Restored %1\$d glows. %2\$d of their apps aren't on this phone yet.", r.glows, r.missingApps)
+                          else trf("Restored %d glows", r.glows))
+                }
+            }
+        }
+    }
+
+    /** A small "working on it" box that can't be dismissed by accident. */
+    private fun busy(msg: String): android.app.AlertDialog {
+        val row = ui.hbox().apply { setPadding(dp(24), dp(22), dp(24), dp(22)) }
+        row.addView(android.widget.ProgressBar(this).apply { isIndeterminate = true }, lin(dp(28), dp(28), end = dp(16)))
+        row.addView(ui.text(tr(msg), 15f, C.TEXT, F.medium))
+        return android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setView(row).setCancelable(false).show()
+    }
+
+    private fun toast(s: String) = android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_LONG).show()
+
+    companion object {
+        private const val EXTRA = "page"
+        private const val REQ_BACKUP = 41
+        private const val REQ_RESTORE = 42
+        fun intent(c: Context, key: String) = Intent(c, SettingsActivity::class.java).putExtra(EXTRA, key)
+    }
+}
+
+/** A thin gold-tinted round background for an icon that flags a problem. */
+fun Ui.alertIcon(res: Int): View = android.widget.FrameLayout(c).apply {
+    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x24F2B36B) }
+    addView(lucide(res, 20, C.WARN), android.widget.FrameLayout.LayoutParams(c.dp(20), c.dp(20), Gravity.CENTER))
+    layoutParams = lin(c.dp(40), c.dp(40))
+}

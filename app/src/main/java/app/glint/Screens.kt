@@ -25,8 +25,7 @@ class PickerActivity : Page() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val root = ui.vbox()
-        root.addView(ui.back(this))
-        root.addView(ui.display("Choose an app", 40f), lin(top = dp(18), bottom = dp(18)))
+        root.addView(ui.back(this, title = "Choose an app"), lin(bottom = dp(12)))
         root.addView(ui.search("Search apps") { filterRows(rows, it) })
         root.addView(ui.section("All apps"))
         list = ui.card()
@@ -102,8 +101,7 @@ class GroupActivity : Page() {
         editing?.let { picked.addAll(it.pkgs); name = it.label }
 
         val root = ui.vbox()
-        root.addView(ui.back(this))
-        root.addView(ui.display(if (editing == null) "New group" else "Edit group", 40f), lin(top = dp(18)))
+        root.addView(ui.back(this, title = if (editing == null) "New group" else "Edit group"))
         root.addView(ui.dim("Several apps share one glow and one panel.", 14.5f), lin(top = dp(6), bottom = dp(20)))
         nameField = ui.field("Name") { name = it; update() }
         nameField.setText(name)
@@ -180,8 +178,7 @@ class QuietActivity : Page() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val root = ui.vbox()
-        root.addView(ui.back(this))
-        root.addView(ui.display("Quiet while using", 40f), lin(top = dp(18)))
+        root.addView(ui.back(this, title = "Quiet while using"))
         root.addView(ui.dim("While one of these apps is on screen, glows wait. Anything that arrives in the meantime lights up as soon as you leave it.", 14.5f),
             lin(top = dp(6), bottom = dp(6)))
         root.addView(ui.section("Usage access"))

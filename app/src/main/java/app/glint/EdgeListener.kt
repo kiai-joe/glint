@@ -2,6 +2,7 @@ package app.glint
 
 import android.annotation.SuppressLint
 import android.app.Notification
+import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -19,9 +20,48 @@ class EdgeListener : NotificationListenerService() {
         private var live: WeakReference<EdgeListener>? = null
 
         private const val IMAGE_MAX = 720
+        private const val EXTRA_UNREAD_COUNT = "android.conversationUnreadMessageCount"
 
         /** True while Android has Glint's notification reader connected. */
         fun connected(): Boolean = live?.get() != null
+
+        /** True when [key] is still in the notification shade, or when that cannot be checked. */
+        fun inShade(key: String): Boolean {
+            if (key.startsWith("glint-test-")) return true
+            val keys = shadeKeys() ?: return true
+            return key in keys
+        }
+
+        /** Keys of everything in the notification shade, in one look; null when that can't be checked. */
+        fun shadeKeys(): Set<String>? {
+            val l = live?.get() ?: return null
+            return runCatching { l.activeNotifications.mapNotNullTo(HashSet()) { it.key } }.getOrNull()
+        }
+
+        class FoundCode(val code: String, val pkg: String, val at: Long)
+
+        /**
+         * The newest one-time code in the notification shade, from any app, posted in the last
+         * [withinMs]. Only messages that also name a code count (see [Rules.looksLikeOtp]).
+         */
+        fun latestCode(withinMs: Long): FoundCode? {
+            val l = live?.get() ?: return null
+            val now = System.currentTimeMillis()
+            val list = runCatching { l.activeNotifications.toList() }.getOrNull() ?: return null
+            for (sbn in list.sortedByDescending { it.postTime }) {
+                if (now - sbn.postTime > withinMs) break
+                val x = sbn.notification.extras ?: continue
+                val texts = ArrayList<String>()
+                x.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.forEach { texts.add(it.toString()) }
+                x.getCharSequence(Notification.EXTRA_BIG_TEXT)?.let { texts.add(it.toString()) }
+                x.getCharSequence(Notification.EXTRA_TEXT)?.let { texts.add(it.toString()) }
+                for (t in texts) if (Rules.looksLikeOtp(t)) {
+                    val code = Rules.OTP_REGEX.findAll(t).maxByOrNull { it.value.length }?.value ?: continue
+                    return FoundCode(code, sbn.packageName, sbn.postTime)
+                }
+            }
+            return null
+        }
 
         /** Light glows for notifications already sitting in the shade (e.g. right after adding an app). */
         fun rescan() {
@@ -55,10 +95,17 @@ class EdgeListener : NotificationListenerService() {
             if (key.startsWith("glint-test-")) return
             val l = live?.get() ?: return
             pruneEchoes()
-            if (replyText != null) echoes[key] = Echo(System.currentTimeMillis() + 20_000, replyText.trim())
+            if (replyText != null) echoes[key] = Echo(System.currentTimeMillis() + 3_000, replyText.trim())
             // after a reply, give the app a moment to receive it before its notification goes
             val delay = if (replyText != null || echoes.containsKey(key)) 700L else 0L
             Handler(Looper.getMainLooper()).postDelayed({ l.cancelAndTidy(key) }, delay)
+        }
+
+        /** Snoozes a notification through Android so it comes back later. */
+        fun snooze(key: String, durationMs: Long): Boolean {
+            if (key.startsWith("glint-test-")) return false
+            val l = live?.get() ?: return false
+            return runCatching { l.snoozeNotification(key, durationMs); true }.getOrDefault(false)
         }
 
         /** After a reinstall Android sometimes leaves the reader unbound until asked. */
@@ -78,18 +125,21 @@ class EdgeListener : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
+        LogBuffer.tag("Listener", "notification reader connected")
         live = WeakReference(this)
         Keeper.cancelRetry(this)
         if (screenReceiver == null) {
             val r = object : BroadcastReceiver() {
                 override fun onReceive(c: Context, i: Intent) {
+                    Waker.screenChanged()
                     when (i.action) {
                         // catch up on anything that slipped past while the phone slept
                         Intent.ACTION_SCREEN_ON -> {
                             scanActive(); GlowController.lockChanged(); GlowController.resumeFrames(); Waker.onScreenOn(c)
+                            CornerController.rebuild() // a second route, in case the corners' own event is late
                         }
                         Intent.ACTION_SCREEN_OFF -> { GlowController.closePanel(); GlowController.lockChanged() }
-                        Intent.ACTION_USER_PRESENT -> GlowController.lockChanged()
+                        Intent.ACTION_USER_PRESENT -> { GlowController.lockChanged(); CornerController.rebuild() }
                     }
                 }
             }
@@ -105,6 +155,7 @@ class EdgeListener : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
+        LogBuffer.tag("Listener", "notification reader disconnected")
         if (live?.get() === this) live = null
         screenReceiver?.let { runCatching { unregisterReceiver(it) } }
         screenReceiver = null
@@ -137,7 +188,17 @@ class EdgeListener : NotificationListenerService() {
             echoes.remove(key)
         }
         val before = NotifBuffer.find(key)
-        val id = take(sbn, activeOrEmpty()) ?: return
+        // most notifications are from apps without a glow (downloads, music, maps…): stop here,
+        // before any work, unless an earlier version of this one is glowing
+        if (before == null && Store.forPkg(sbn.packageName) == null) return
+        // the whole shade is only fetched if this turns out to be a group summary
+        val id = take(sbn, lazy { activeOrEmpty() }) ?: run {
+            // an update Glint now turns away (a filter, or a summary that gained its own messages):
+            // the earlier version of this notification mustn't stay behind glowing
+            if (before != null) NotifBuffer.dropKey(key)?.let { GlowController.rowsChanged(it) }
+            LogBuffer.tag("EdgeListener", "turned away a notification from ${sbn.packageName}")
+            return
+        }
         val after = NotifBuffer.find(key)
         // an update that adds nothing new (or that the app marks "alert once") glows without waking or popping open
         val repeat = before != null && after != null && (
@@ -146,11 +207,16 @@ class EdgeListener : NotificationListenerService() {
         GlowController.arrive(id, quietly = repeat || !interrupts(sbn))
     }
 
-    /** False while Do Not Disturb holds this notification back: then it only glows, the screen stays dark. */
+    /**
+     * False while Do Not Disturb holds this notification back or its channel is silent/muted:
+     * then it only glows, the screen stays dark.
+     */
     private fun interrupts(sbn: StatusBarNotification): Boolean = runCatching {
         val r = Ranking()
         if (currentRanking?.getRanking(sbn.key, r) != true) return true
-        r.matchesInterruptionFilter()
+        val loud = r.importance == NotificationManager.IMPORTANCE_UNSPECIFIED ||
+                r.importance >= NotificationManager.IMPORTANCE_DEFAULT
+        r.matchesInterruptionFilter() && loud
     }.getOrDefault(true)
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
@@ -210,8 +276,10 @@ class EdgeListener : NotificationListenerService() {
             if (name != null && (name == me || name == self)) return true
             return false
         }
-        // no conversation details: only the first few seconds after the reply count as an echo
-        return System.currentTimeMillis() < echo.until - 15_000
+        // no conversation details: only suppress if the text matches our own reply exactly
+        // (the app echoing our reply back). New messages from the sender always show.
+        if (newestText != null && echo.text != null && newestText == echo.text) return true
+        return false
     }
 
     private fun activeOrEmpty(): Array<StatusBarNotification> =
@@ -220,21 +288,30 @@ class EdgeListener : NotificationListenerService() {
     /** Picks up whatever is already in the shade for the apps Glint watches, quietly (no wake, no auto-open). */
     fun scanActive() {
         // null means Android didn't answer: then keep what Glint has rather than clearing it
-        val all = runCatching { activeNotifications }.getOrNull() ?: return
+        val all = runCatching { activeNotifications }.getOrNull() ?: run {
+            LogBuffer.tag("EdgeListener", "activeNotifications returned null; keeping existing rows")
+            return
+        }
         // what was cleared from the tray while Glint wasn't listening goes from Glint too
         val gone = NotifBuffer.retainKeys(all.mapNotNull { it.key }.toSet())
         val lit = LinkedHashSet<String>()
-        for (sbn in all.sortedBy { it.postTime }) take(sbn, all)?.let { lit.add(it) }
+        val turnedAway = HashSet<String>()
+        for (sbn in all.sortedBy { it.postTime }) {
+            val id = take(sbn, lazyOf(all))
+            if (id != null) lit.add(id)
+            // still in the tray but no longer wanted (filters changed, summary gained children)
+            else sbn.key?.let { k -> NotifBuffer.dropKey(k)?.let { turnedAway.add(it) } }
+        }
         for (id in lit) {
             // light what isn't lit yet; ones already glowing just refresh, without a fresh arrival flash
             if (GlowController.isActive(id)) GlowController.rowsChanged(id) else GlowController.arrive(id, quietly = true)
         }
-        for (id in gone - lit) GlowController.rowsChanged(id)
+        for (id in (gone + turnedAway) - lit) GlowController.rowsChanged(id)
     }
 
     /** Stores the notification if a glow wants it. Returns that glow's id. */
     @SuppressLint("InlinedApi")
-    private fun take(sbn: StatusBarNotification, active: Array<StatusBarNotification>): String? {
+    private fun take(sbn: StatusBarNotification, active: Lazy<Array<StatusBarNotification>>): String? {
         val glow = Store.forPkg(sbn.packageName) ?: return null
         if (!glow.enabled) return null
         val n: Notification = sbn.notification ?: return null
@@ -242,40 +319,65 @@ class EdgeListener : NotificationListenerService() {
         if (n.flags and Notification.FLAG_FOREGROUND_SERVICE != 0) return null
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) {
             // A summary only repeats its children (Gmail, WhatsApp…). Use it only when it stands alone.
-            val hasChild = active.any {
+            val hasChild = active.value.any {
                 it.packageName == sbn.packageName && it.key != sbn.key && it.groupKey == sbn.groupKey &&
                         (it.notification.flags and Notification.FLAG_GROUP_SUMMARY) == 0
             }
             if (hasChild) return null
         }
         val ex = n.extras ?: return null
-        val title = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+        val rawTitle = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString()
             ?: ex.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
             ?: ex.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString() ?: ""
+        // the group's name alone; the sender WhatsApp tucked into the title is kept separately
+        val title = Rules.cleanTitle(rawTitle)
+        val titleSender = Rules.titleSender(rawTitle)
         val text = ex.getCharSequence(Notification.EXTRA_TEXT)?.toString()
             ?: ex.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
             ?: ex.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)?.toString()
             ?: n.tickerText?.toString()
             ?: ""
-        val th = unreadThread(ex)
+        val th = unreadThread(ex, n.number)
+        // per-glow filters: muted words, OTP drops, starred-contacts-only
+        val senders = th.first.mapNotNull { it.sender }.toSet().ifEmpty { setOfNotNull(titleSender ?: title) }
+        val texts = buildList {
+            add(title); add(text)
+            th.first.forEach { add(it.text) }
+        }.filter { it.isNotBlank() }
+        val filter = glow.filter()
+        // contacts are only read when this glow actually asks for starred senders
+        val starred = if (filter.starredOnly) Contacts.starred(applicationContext) else null
+        if (!Rules.allowed(filter, senders, texts, starred)) return null
+        val (reply, replyAll) = Replier.findReplies(n)
+        val markRead = Replier.findMarkRead(n)
+        val quickActions = Replier.findQuickActions(n, listOf(reply, replyAll, markRead))
+        val key2 = sbn.key ?: "${sbn.packageName}:${sbn.id}"
         NotifBuffer.push(
             NotifBuffer.Row(
-                key = sbn.key ?: "${sbn.packageName}:${sbn.id}",
+                key = key2,
                 pkg = sbn.packageName,
                 glowId = glow.id,
                 title = title.ifBlank { Apps.label(sbn.packageName) },
                 text = text,
                 at = sbn.postTime,
                 pi = n.contentIntent,
-                reply = Replier.find(n),
+                reply = reply,
+                replyAll = replyAll,
                 thread = th.first,
                 earlier = th.second,
                 groupChat = ex.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false) ||
-                        th.first.mapNotNull { it.sender }.distinct().size > 1,
-                markRead = Replier.findMarkRead(n)
+                        th.first.mapNotNull { it.sender }.distinct().size > 1 || titleSender != null,
+                markRead = markRead,
+                quickActions = quickActions,
+                sender = th.first.lastOrNull()?.sender ?: titleSender
             )
         )
-        loadImage(sbn.key ?: "${sbn.packageName}:${sbn.id}", glow.id, n)
+        History.record(
+            applicationContext, key2, sbn.packageName, glow.id,
+            title.ifBlank { Apps.label(sbn.packageName) },
+            th.first.lastOrNull()?.text?.takeIf { it.isNotBlank() } ?: text
+        )
+        loadImage(key2, glow.id, n)
         return glow.id
     }
 
@@ -286,7 +388,7 @@ class EdgeListener : NotificationListenerService() {
     private fun loadImage(key: String, glowId: String, n: Notification) {
         val ex = n.extras ?: return
         @Suppress("DEPRECATION")
-        val chatUri = runCatching {
+        val chatUriAny = runCatching {
             ex.getParcelableArray(Notification.EXTRA_MESSAGES)?.mapNotNull { it as? android.os.Bundle }
                 ?.lastOrNull { (it.getString("type") ?: "").startsWith("image/") && it.get("uri") != null }
                 ?.get("uri") as? android.net.Uri
@@ -297,6 +399,8 @@ class EdgeListener : NotificationListenerService() {
             @Suppress("DEPRECATION")
             ex.getParcelable<android.os.Parcelable>("android.pictureIcon") as? android.graphics.drawable.Icon
         }.getOrNull() else null
+        // only content shared through Android's content system, never a raw file path
+        val chatUri = chatUriAny?.takeIf { it.scheme == "content" }
         val source = chatUri?.toString() ?: picture?.let { "picture:${it.width}x${it.height}:${it.generationId}" }
             ?: pictureIcon?.let { "icon:${it.hashCode()}" } ?: return
         if (NotifBuffer.imageSource(key) == source) return
@@ -319,9 +423,16 @@ class EdgeListener : NotificationListenerService() {
     private fun decodeUri(c: Context, uri: android.net.Uri): android.graphics.Bitmap? {
         val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
         c.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
+        // unreadable or absurdly large: skip rather than decode it whole
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        if (bounds.outWidth.toLong() * bounds.outHeight > 100_000_000L) return null
         var sample = 1
         while (bounds.outWidth / (sample * 2) >= IMAGE_MAX || bounds.outHeight / (sample * 2) >= IMAGE_MAX) sample *= 2
-        val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+        val opts = android.graphics.BitmapFactory.Options().apply {
+            inSampleSize = sample
+            // photos have no transparency: half the memory per preview
+            if (bounds.outMimeType == "image/jpeg") inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+        }
         return c.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, opts) }
     }
 
@@ -337,7 +448,9 @@ class EdgeListener : NotificationListenerService() {
      * newest five kept (plus how many earlier ones there were). Inbox-style notifications
      * (several emails in one) use their lines instead.
      */
-    private fun unreadThread(ex: android.os.Bundle): Pair<List<NotifBuffer.Msg>, Int> {
+    private fun unreadThread(ex: android.os.Bundle, number: Int): Pair<List<NotifBuffer.Msg>, Int> {
+        // apps trim MessagingStyle history, so trust their own unread count when it is higher
+        val reported = ex.getInt(EXTRA_UNREAD_COUNT, 0).takeIf { it > 0 } ?: number.coerceAtLeast(0)
         @Suppress("DEPRECATION")
         val raw = runCatching { ex.getParcelableArray(Notification.EXTRA_MESSAGES) }.getOrNull()
         if (raw != null && raw.isNotEmpty()) {
@@ -356,13 +469,13 @@ class EdgeListener : NotificationListenerService() {
             val lastMine = all.indexOfLast { it.second }
             val unread = all.drop(lastMine + 1).filter { it.third }.map { it.first }
             val kept = unread.takeLast(NotifBuffer.THREAD_MAX)
-            return kept to (unread.size - kept.size)
+            return kept to (maxOf(unread.size, reported) - kept.size).coerceAtLeast(0)
         }
         val lines = ex.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
         if (lines != null && lines.size > 1) {
             val all = lines.map { it.toString().trim() }.filter { it.isNotEmpty() }
             val kept = all.takeLast(NotifBuffer.THREAD_MAX).map { NotifBuffer.Msg(null, it, 0L) }
-            return kept to (all.size - kept.size)
+            return kept to (maxOf(all.size, reported) - kept.size).coerceAtLeast(0)
         }
         return emptyList<NotifBuffer.Msg>() to 0
     }

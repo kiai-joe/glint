@@ -7,11 +7,13 @@ object C {
     const val BG = 0xFF0B0B0E.toInt()
     const val SURFACE = 0xFF16161A.toInt()
     const val SURFACE_HI = 0xFF1E1E23.toInt()
-    const val LINE = 0xFF25252B.toInt()
-    const val LINE_STRONG = 0xFF34343B.toInt()
+    /** Higher contrast (Display & accessibility): brighter secondary text and lines. */
+    @JvmField var contrast = false
+    val LINE get() = if (contrast) 0xFF3A3A42.toInt() else 0xFF25252B.toInt()
+    val LINE_STRONG get() = if (contrast) 0xFF55555E.toInt() else 0xFF34343B.toInt()
     const val TEXT = 0xFFEFEDE6.toInt()
-    const val DIM = 0xFF8C8C93.toInt()
-    const val FAINT = 0xFF5D5D64.toInt()
+    val DIM get() = if (contrast) 0xFFB9B8BF.toInt() else 0xFF8C8C93.toInt()
+    val FAINT get() = if (contrast) 0xFF8C8C93.toInt() else 0xFF5D5D64.toInt()
     const val INK = 0xFF121214.toInt()
     const val OK = 0xFF86D3A0.toInt()
     const val WARN = 0xFFF2B36B.toInt()
@@ -20,10 +22,15 @@ object C {
     const val KNOB_OFF = 0xFF8A8A90.toInt()
 }
 
-/** Typefaces: Instrument Serif for headlines, Inter for everything else. Falls back to system fonts. */
+/**
+ * Typefaces: Instrument Serif for headlines, Space Grotesk Light for large numbers, Gabarito for everything else.
+ * All are bundled (SIL Open Font License), so text looks the same on every phone; system fonts are the fallback.
+ */
 object F {
     var display: Typeface = Typeface.SERIF
     var displayItalic: Typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
+    /** Large numbers: clocks and the corner ruler. */
+    var light: Typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
     var body: Typeface = Typeface.SANS_SERIF
     var medium: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     var semibold: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -36,9 +43,10 @@ object F {
             val r = c.applicationContext.resources
             display = r.getFont(R.font.instrument_serif)
             displayItalic = r.getFont(R.font.instrument_serif_italic)
-            body = r.getFont(R.font.inter_regular)
-            medium = r.getFont(R.font.inter_medium)
-            semibold = r.getFont(R.font.inter_semibold)
+            light = r.getFont(R.font.space_grotesk_light)
+            body = r.getFont(R.font.gabarito_regular)
+            medium = r.getFont(R.font.gabarito_medium)
+            semibold = r.getFont(R.font.gabarito_semibold)
         }
     }
 }
@@ -60,4 +68,43 @@ object GlowPalette {
     )
 
     fun upgrade(c: Int): Int = legacy[c]?.let { swatches[it] } ?: c
+
+    /** Index of the swatch nearest the given HSV colour: hue dominates, then saturation, then value. */
+    fun closestIndex(hue: Float, sat: Float, value: Float): Int {
+        var best = 0
+        var bestD = Float.MAX_VALUE
+        for (i in swatches.indices) {
+            val (sh, ss, sv) = hsv(swatches[i])
+            val dh = (hue - sh).let { if (it < 0f) -it else if (it > 180f) 360f - it else it } / 60f
+            val d = dh * 2f + kotlin.math.abs(sat - ss) + 0.5f * kotlin.math.abs(value - sv)
+            if (d < bestD) { bestD = d; best = i }
+        }
+        return best
+    }
+
+    /** The swatch nearest [c]: used to tint a new glow like its app's own icon. */
+    fun closestSwatch(c: Int): Int {
+        val (h, s, v) = hsv(c)
+        return swatches[closestIndex(h, s, v)]
+    }
+
+    /** Pure HSV conversion, so palette matching stays testable without android.graphics. */
+    fun hsv(c: Int): FloatArray {
+        val r = (c shr 16 and 0xFF) / 255f
+        val g = (c shr 8 and 0xFF) / 255f
+        val b = (c and 0xFF) / 255f
+        val max = maxOf(r, g, b)
+        val min = minOf(r, g, b)
+        val d = max - min
+        val h = when {
+            d == 0f -> 0f
+            max == r -> {
+                val k = (g - b) / d
+                60f * (if (k < 0f) k + 6f else k)
+            }
+            max == g -> 60f * ((b - r) / d + 2f)
+            else -> 60f * ((r - g) / d + 4f)
+        }
+        return floatArrayOf(h, if (max <= 0f) 0f else d / max, max)
+    }
 }

@@ -121,15 +121,30 @@ object Waker {
     fun locked(c: Context): Boolean =
         (c.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
 
-    fun interactive(c: Context): Boolean =
-        (c.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
+    // asking Android is a call into the system; the animation asks 30 times a second, so the
+    // answer is kept briefly (screen on/off broadcasts update it straight away via [screenChanged])
+    @Volatile private var interactiveAt = 0L
+    @Volatile private var interactiveNow = true
+
+    fun interactive(c: Context, fresh: Boolean = false): Boolean {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (fresh || now - interactiveAt > 500L) {
+            interactiveNow = (c.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
+            interactiveAt = now
+        }
+        return interactiveNow
+    }
+
+    /** The screen turned on or off: forget the kept answer. */
+    fun screenChanged() { interactiveAt = 0L }
 
     /** A new notification lit a glow. */
     fun onArrival(c: Context) {
-        if (!interactive(c)) {
+        if (!interactive(c, fresh = true)) {
             if (Prefs.wake) ifNotInPocket(c) {
                 wakeBriefly(c)
-                if (Prefs.lockGlow) LockActivity.start(c, wake = true)
+                // With accessibility drawing over the lock screen, let the phone show its own lock screen.
+                if (Prefs.lockGlow && !GlowController.overLock()) LockActivity.start(c, wake = true)
             }
         } else if (locked(c)) {
             // the accessibility service already draws glows over the lock screen
@@ -148,7 +163,7 @@ object Waker {
         }, 120)
     }
 
-    /** Backup for phones that ignore an activity's turn-screen-on request. */
+    /** Wakes the screen so the phone's own lock screen can show the glow. */
     @Suppress("DEPRECATION")
     private fun wakeBriefly(c: Context) {
         runCatching {
@@ -184,7 +199,8 @@ object Waker {
 /** Screen on/off and unlock broadcasts come from the system; newer Android wants the export flag stated. */
 @SuppressLint("UnspecifiedRegisterReceiverFlag")
 fun registerSystemReceiver(c: Context, r: android.content.BroadcastReceiver, f: android.content.IntentFilter) {
-    if (Build.VERSION.SDK_INT >= 33) c.registerReceiver(r, f, Context.RECEIVER_EXPORTED)
+    // system broadcasts still arrive; other apps can't reach this receiver
+    if (Build.VERSION.SDK_INT >= 33) c.registerReceiver(r, f, Context.RECEIVER_NOT_EXPORTED)
     else c.registerReceiver(r, f)
 }
 

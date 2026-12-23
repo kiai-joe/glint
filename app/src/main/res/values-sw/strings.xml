@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name">Glint</string>
     <string name="listener_label">Mwanga wa ukingo wa Glint</string>
+    <string name="tile_label">Sitisha mianga</string>
     <string name="access_label">Mwangaza wa Glint kwenye skrini iliyofungwa</string>
     <string name="access_desc">Huruhusu Glint kuonyesha mwangaza wako juu ya skrini iliyofungwa. Glint haisomi skrini yako, unachoandika wala maudhui mengine; Android huruhusu huduma ya ufikivu pekee kuchora juu ya skrini iliyofungwa.</string>
 </resources>

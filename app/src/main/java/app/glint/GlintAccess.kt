@@ -18,7 +18,9 @@ class GlintAccess : AccessibilityService() {
      */
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
+            Waker.screenChanged()
             if (i.action == Intent.ACTION_SCREEN_OFF) GlowController.closePanel(clearRead = false)
+            if (i.action == Intent.ACTION_SCREEN_ON) GlowController.resumeFrames()
             if (!EdgeListener.connected()) Keeper.check(c)
         }
     }
@@ -29,6 +31,7 @@ class GlintAccess : AccessibilityService() {
         F.init(this)
         Store.init(this)
         GlowController.init(this)
+        LogBuffer.tag("Access", "lock-screen service connected")
         GlowController.attachAccess(this)
         EdgeListener.ensureBound(this)
         Keeper.schedule(this)
@@ -44,6 +47,7 @@ class GlintAccess : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onUnbind(intent: Intent?): Boolean {
+        LogBuffer.tag("Access", "lock-screen service disconnected")
         GlowController.attachAccess(null)
         return super.onUnbind(intent)
     }

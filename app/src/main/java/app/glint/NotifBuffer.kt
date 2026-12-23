@@ -15,7 +15,10 @@ object NotifBuffer {
     data class Msg(val sender: String?, val text: String, val at: Long)
 
     /** Most messages kept per conversation. */
-    const val THREAD_MAX = 5
+    const val THREAD_MAX = 50
+
+    /** Messages shown before the thread is expanded. */
+    const val THREAD_PREVIEW = 5
 
     data class Row(
         val key: String,
@@ -27,6 +30,8 @@ object NotifBuffer {
         val pi: PendingIntent?,
         /** The app's own "Reply" action (with a text box), when it offers one. */
         val reply: Notification.Action? = null,
+        /** The app's own "Reply all" action, when it offers one separately from [reply]. */
+        val replyAll: Notification.Action? = null,
         /** Up to [THREAD_MAX] unread messages of this conversation, oldest first. */
         val thread: List<Msg> = emptyList(),
         /** Unread messages older than the ones in [thread]. */
@@ -34,8 +39,32 @@ object NotifBuffer {
         /** Several people talking (show who said what). */
         val groupChat: Boolean = false,
         /** The app's own "Mark as read" action, when it offers one. */
-        val markRead: Notification.Action? = null
-    )
+        val markRead: Notification.Action? = null,
+        /** Other one-tap actions the app offers, such as Archive, Delete, Mute or Call back. */
+        val quickActions: List<Notification.Action> = emptyList(),
+        /** Who sent the newest message, when known (a group's single message shows it beside the text). */
+        val sender: String? = null
+    ) {
+        /** Messages waiting in this row; an inbox-style row without a thread counts as one. */
+        val unread: Int get() = maxOf(1, thread.size + earlier)
+    }
+
+    /** Words that usually accompany a one-time code: see [Rules] (shared with per-glow filters). */
+
+    /**
+     * A one-time code worth a one-tap copy in this row's newest message, or null. Only trusted
+     * when the message also names a code ("Your verification code is 123456"), so prices,
+     * times and phone numbers don't match.
+     */
+    fun otpCode(row: Row): String? {
+        val texts = sequenceOf(row.text) + row.thread.asReversed().asSequence().map { it.text }
+        for (t in texts) {
+            if (Rules.looksLikeOtp(t)) {
+                Rules.OTP_REGEX.findAll(t).maxByOrNull { it.value.length }?.let { return it.value }
+            }
+        }
+        return null
+    }
 
     /** Photo previews by notification key, already scaled down. Oldest go first past [IMAGES_MAX]. */
     private const val IMAGES_MAX = 12
@@ -44,6 +73,9 @@ object NotifBuffer {
     }
 
     @Synchronized fun image(key: String): android.graphics.Bitmap? = images[key]?.second
+
+    /** Forgets every photo preview (Android is short of memory); the next update loads them again. */
+    @Synchronized fun dropImages() = images.clear()
     @Synchronized fun imageSource(key: String): String? = images[key]?.first
     /** Keeps a preview only while its row is still here (it may have been cleared while decoding). */
     @Synchronized fun putImage(key: String, source: String, bmp: android.graphics.Bitmap) {
@@ -102,6 +134,35 @@ object NotifBuffer {
     @Synchronized
     fun count(glowId: String): Int = buf[glowId]?.size ?: 0
 
+    /** Unread messages across all rows in a glow, not just the number of conversations. */
+    @Synchronized
+    fun unreadCount(glowId: String): Int = buf[glowId]?.sumOf { it.unread } ?: 0
+
+    /** One app's slice of a panel: rows shown individually, plus those collapsed behind a count. */
+    data class Slot(val visible: List<Row>, val stacked: List<Row>)
+
+    /**
+     * Cross-conversation stacking: rows grouped by app, newest first within each app, keeping
+     * the overall newest-first order between apps. When one app has more than [show] separate
+     * notifications, the older ones collapse into one "N more" entry — unless that app's
+     * `pkg` is in [expanded], which shows every row again.
+     */
+    fun slots(
+        rows: List<Row>, show: Int = 3, expanded: Set<String> = emptySet()
+    ): List<Slot> {
+        val out = ArrayList<Slot>()
+        val seen = HashSet<String>()
+        // group once in a single pass instead of re-filtering the whole list per app
+        val byPkg = rows.groupBy { it.pkg }
+        for (r in rows) {
+            if (!seen.add(r.pkg)) continue
+            val all = byPkg[r.pkg] ?: continue
+            if (all.size <= show || r.pkg in expanded) out.add(Slot(all, emptyList()))
+            else out.add(Slot(all.take(show), all.drop(show)))
+        }
+        return out
+    }
+
     /**
      * Drops rows whose notification is no longer in the tray (it was cleared while Glint wasn't
      * listening). Glint's own test rows stay. Returns the glows that lost rows.
@@ -127,10 +188,34 @@ object NotifBuffer {
     }
 
     @Synchronized
-    fun drop(row: Row) { images.remove(row.key); buf[row.glowId]?.removeAll { it.key == row.key } }
+    fun drop(row: Row, keepImage: Boolean = false) {
+        if (!keepImage) images.remove(row.key)
+        buf[row.glowId]?.removeAll { it.key == row.key }
+    }
 
     @Synchronized
-    fun clear(glowId: String) { buf.remove(glowId)?.forEach { images.remove(it.key) } }
+    fun clear(glowId: String, keepImages: Boolean = false) {
+        buf.remove(glowId)?.forEach { if (!keepImages) images.remove(it.key) }
+    }
+
+    @Synchronized
+    fun restore(rows: List<Row>) {
+        val occupied = buf.values.flatMap { it }.mapTo(HashSet()) { it.key }
+        for (r in rows) {
+            if (!occupied.add(r.key)) continue
+            buf.getOrPut(r.glowId) { mutableListOf() }.add(r)
+        }
+        for (list in buf.values) {
+            list.sortByDescending { it.at }
+            while (list.size > ROWS_MAX) images.remove(list.removeAt(list.size - 1).key)
+        }
+    }
+
+    @Synchronized
+    fun pruneImages() {
+        val live = buf.values.flatMap { it }.mapTo(HashSet()) { it.key }
+        images.keys.retainAll(live)
+    }
 
     /** The user dealt with this row in Glint. With the shade setting on, it leaves the notification shade too. */
     fun dismiss(row: Row) {
@@ -148,8 +233,8 @@ object NotifBuffer {
 /** Sends a reply through the app's own notification action, exactly like replying from the shade. */
 object Replier {
     /** Replies to [row]; with "Clear from shade after replying" on, also removes it from the notification shade. */
-    fun send(c: android.content.Context, row: NotifBuffer.Row, text: String): Boolean {
-        val a = row.reply ?: return false
+    fun send(c: android.content.Context, row: NotifBuffer.Row, text: String, replyAll: Boolean = false): Boolean {
+        val a = (if (replyAll) row.replyAll else row.reply) ?: return false
         val ok = send(c, a, text)
         if (ok && Prefs.clearShadeOnReply) EdgeListener.clearFromShade(row.key, text)
         return ok
@@ -171,25 +256,88 @@ object Replier {
     fun fire(c: android.content.Context, a: Notification.Action): Boolean =
         runCatching { a.actionIntent.send(c, 0, android.content.Intent()); true }.getOrDefault(false)
 
+    private fun allActions(n: Notification): List<Notification.Action> =
+        (n.actions?.toList() ?: emptyList()) +
+                (runCatching { Notification.WearableExtender(n).actions.toList() }.getOrNull() ?: emptyList())
+
+    private fun titleKey(a: Notification.Action): String? =
+        a.title?.toString()?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+
     /** The app's "Mark as read" action: by its declared meaning, or failing that by its label. */
     fun findMarkRead(n: Notification): Notification.Action? {
-        val all = (n.actions?.toList() ?: emptyList()) +
-                (runCatching { Notification.WearableExtender(n).actions }.getOrNull() ?: emptyList())
+        val all = allActions(n)
         if (android.os.Build.VERSION.SDK_INT >= 28)
             all.firstOrNull { it.actionIntent != null && it.semanticAction == Notification.Action.SEMANTIC_ACTION_MARK_AS_READ }
                 ?.let { return it }
         val prefixes = listOf("mark as read", "mark read", "marquer comme lu", "weka kama imesomwa")
         return all.firstOrNull { a ->
-            val t = a.title?.toString()?.trim()?.lowercase() ?: return@firstOrNull false
+            val t = titleKey(a) ?: return@firstOrNull false
             a.actionIntent != null && a.remoteInputs.isNullOrEmpty() && (t == "read" || prefixes.any { t.startsWith(it) })
         }
     }
 
-    /** The first action that takes free text: the notification's own, or its wearable copy. */
-    fun find(n: Notification): Notification.Action? {
+    /**
+     * The notification's free-text reply actions: the ordinary "Reply" action, plus its
+     * "Reply all" action when the app offers that separately.
+     */
+    fun findReplies(n: Notification): Pair<Notification.Action?, Notification.Action?> {
         fun ok(a: Notification.Action?) =
             a != null && a.actionIntent != null && a.remoteInputs?.any { it.allowFreeFormInput } == true
-        n.actions?.firstOrNull { ok(it) }?.let { return it }
-        return runCatching { Notification.WearableExtender(n).actions.firstOrNull { ok(it) } }.getOrNull()
+        val freeText = allActions(n).filter { ok(it) }
+        val replyAll = freeText.firstOrNull { isReplyAll(it) }
+        val reply = freeText.firstOrNull { !isReplyAll(it) }
+        return reply to replyAll
+    }
+
+    /**
+     * One-tap actions worth surfacing beside Reply: Archive, Delete, Mute/Unmute and Call back.
+     * Keeps at most three, and avoids duplicating the actions already shown as dedicated chips.
+     */
+    fun findQuickActions(n: Notification, used: List<Notification.Action?>): List<Notification.Action> {
+        val skip = used.filterNotNull().mapNotNull { titleKey(it) }.toSet()
+        val out = ArrayList<Notification.Action>(3)
+        val seen = HashSet<String>()
+        for (a in allActions(n)) {
+            if (out.size == 3) break
+            if (a.actionIntent == null || !a.remoteInputs.isNullOrEmpty()) continue
+            val label = titleKey(a) ?: continue
+            if (label in skip || !seen.add(label) || !isQuickAction(a)) continue
+            out.add(a)
+        }
+        return out
+    }
+
+    @android.annotation.SuppressLint("InlinedApi") // constants only read behind an API 28 check in isQuickAction
+    private val quickActionSemantics = setOf(
+        Notification.Action.SEMANTIC_ACTION_ARCHIVE,
+        Notification.Action.SEMANTIC_ACTION_DELETE,
+        Notification.Action.SEMANTIC_ACTION_MUTE,
+        Notification.Action.SEMANTIC_ACTION_UNMUTE,
+        Notification.Action.SEMANTIC_ACTION_CALL
+    )
+
+    private val quickActionLabels = listOf(
+        "archive", "archiver", "archivar", "archivieren", "archivia", "hifadhi",
+        "delete", "trash", "supprimer", "eliminar", "löschen", "elimina", "futa",
+        "mute", "unmute", "silence", "silenciar", "stumm", "nyamaza",
+        "call", "call back", "callback", "appeler", "llamar", "anrufen", "chiama", "piga"
+    )
+
+    private fun isQuickAction(a: Notification.Action): Boolean {
+        if (android.os.Build.VERSION.SDK_INT >= 28 && a.semanticAction in quickActionSemantics) return true
+        val label = titleKey(a) ?: return false
+        return quickActionLabels.any { label == it || label.startsWith("$it ") || label.startsWith("$it (") }
+    }
+
+    private val replyAllLabels = listOf(
+        "reply all", "reply to all", "reply-all",
+        "jibu wote", "jibu kila mtu",
+        "répondre à tous", "repondre a tous",
+        "responder a todos", "allen antworten", "rispondi a tutti"
+    )
+
+    private fun isReplyAll(a: Notification.Action): Boolean {
+        val label = a.title?.toString()?.trim()?.lowercase() ?: return false
+        return replyAllLabels.any { label == it || label.startsWith("$it ") || label.startsWith("$it (") }
     }
 }

@@ -33,18 +33,21 @@ class GlowView(c: Context, val id: String) : View(c) {
     var pad = 0f
     /** The screen edge this strip is on right now (can differ from the glow's own edge when rotated). */
     var edge = -1
+    private val slot = GlowPainter.Slot()
 
     override fun onDraw(cv: Canvas) {
         val g = Store.get(id) ?: return
         val e = if (edge >= 0) edge else g.edge
         val saver = GlowController.lowPower
         val age = if (saver) 99f else (SystemClock.elapsedRealtime() - arrivalAt) / 1000f
-        val boost = if (saver) 0.85f else 0.55f + 0.45f * exp(-age / 2.2f)
+        var boost = if (saver) 0.85f else 0.55f + 0.45f * exp(-age / 2.2f)
+        // night dimming: while quiet hours hold the screen, the glow draws at half strength
+        if (Prefs.nightDim && GlowController.quietNowCached()) boost *= 0.55f
         val edgeLine = when (e) { 0 -> 0f; 1 -> width.toFloat(); 2 -> 0f; else -> height.toFloat() }
         GlowPainter.draw(
             cv, e, edgeLine, pad, stripLen,
             context.dpf(g.thickness.toFloat()), context.dpf(g.bloom.toFloat()),
-            g.color, if (saver) "Steady" else g.animation, SystemClock.elapsedRealtime() / 1000f, boost, age = age
+            g.color, if (saver) "Steady" else g.animation, SystemClock.elapsedRealtime() / 1000f, boost, age = age, slot = slot
         )
     }
 }

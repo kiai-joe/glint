@@ -2,7 +2,8 @@ package app.glint
 
 import android.annotation.SuppressLint
 import android.app.ActivityOptions
-import android.content.ComponentCallbacks
+import android.app.Notification
+import android.content.ComponentCallbacks2
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -16,12 +17,14 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.Choreographer
 import android.view.Display
 import android.view.Gravity
-import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.EditText
 import android.widget.FrameLayout
 import kotlin.math.abs
 import kotlin.math.exp
@@ -35,12 +38,8 @@ import kotlin.math.min
 @SuppressLint("StaticFieldLeak")
 object GlowController {
 
-    data class Seg(val edge: Int, val start: Float, val len: Float)
-
-    /** One run of glows that share a spot on an edge. */
-    private class Share(val ids: List<String>, var from: Float, val len: Float, val step: Float) {
-        val end: Float get() = from + (ids.size - 1) * step + len
-    }
+    private const val UNDO_MS = 3_000L
+    private const val DOUBLE_TAP_MS = 320L
 
     private class Strip(
         val id: String,
@@ -57,6 +56,8 @@ object GlowController {
 
     private lateinit var ctx: Context
     private lateinit var baseWm: WindowManager
+    private val prefs = Prefs
+    private val ui: Ui by lazy { Ui(ctx) }
     /** Set while Glint's accessibility service runs: its windows may sit above the lock screen. */
     private var accessWm: WindowManager? = null
     private val wm: WindowManager get() = accessWm ?: baseWm
@@ -77,29 +78,56 @@ object GlowController {
     private var panelId: String? = null
     private var panelPanelLp: WindowManager.LayoutParams? = null
     private var panelRestoreY: Int? = null
+    /** Last set of row keys shown in the panel; skip rebuild when nothing changed. */
+    private var lastPanelRowKeys: List<String> = emptyList()
     private var replying = false
+    private var undoGlow: String? = null
+    private var undoRows: List<NotifBuffer.Row> = emptyList()
+    private val undoExpire = Runnable { commitUndo() }
+    /** The small "Cleared · Undo" chip left beside a glow cleared by double-tap. */
+    private var undoPill: View? = null
 
     private var framing = false
     private var lastRotation = -1
     private var rebuildPosted = false
-    private val frame = object : Runnable {
-        override fun run() {
+    /**
+     * The animation follows the display's own refresh (so motion is even), but redraws only about
+     * 30 times a second whatever the refresh rate: every 2nd frame at 60 Hz, every 4th at 120 Hz.
+     */
+    private val choreo: Choreographer by lazy { Choreographer.getInstance() }
+    private var lastFrameNs = 0L
+    private val frame = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
             if (strips.isEmpty()) { framing = false; return }
             if (!Waker.interactive(ctx)) { framing = false; return }
-            for (s in strips.values) s.view.invalidate()
             // battery saver: one steady frame, no animation loop
-            if (lowPower) { framing = false; return }
-            main.postDelayed(this, 33)
+            if (lowPower) {
+                for (s in strips.values) s.view.invalidate()
+                framing = false; return
+            }
+            if (frameTimeNanos - lastFrameNs >= 30_000_000L) {
+                lastFrameNs = frameTimeNanos
+                for (s in strips.values) s.view.invalidate()
+            }
+            choreo.postFrameCallback(this)
         }
     }
 
     private fun startFrames() {
         if (!::ctx.isInitialized || framing || lowPower || strips.isEmpty() || !Waker.interactive(ctx)) return
         framing = true
-        main.post(frame)
+        lastFrameNs = 0L
+        choreo.postFrameCallback(frame)
     }
 
-    fun resumeFrames() = startFrames()
+    /** Restarts the loop even if a stale frame is still queued, so a fast screen-off/on cannot strand it. */
+    fun resumeFrames() {
+        if (!::ctx.isInitialized || lowPower || strips.isEmpty() || !Waker.interactive(ctx)) return
+        choreo.removeFrameCallback(frame)
+        framing = true
+        lastFrameNs = 0L
+        choreo.postFrameCallback(frame)
+    }
 
     private var quietPolling = false
     private val quietPoll = object : Runnable {
@@ -120,16 +148,28 @@ object GlowController {
     fun init(c: Context) {
         if (::ctx.isInitialized) return
         ctx = c.applicationContext
+        LogBuffer.debug = (ctx.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
         F.init(ctx)
         baseWm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        ctx.registerComponentCallbacks(object : ComponentCallbacks {
+        ctx.registerComponentCallbacks(object : ComponentCallbacks2 {
             // rotation, folding and unfolding all arrive here: re-fit every glow to the new screen
             override fun onConfigurationChanged(newConfig: Configuration) {
                 lastRotation = rotation()
                 scheduleRebuild()
             }
+            // Android is short of memory: let go of what can be loaded again later
             @Suppress("OVERRIDE_DEPRECATION")
-            override fun onLowMemory() {}
+            override fun onLowMemory() { Apps.trim(); NotifBuffer.dropImages() }
+            @Suppress("DEPRECATION")
+            override fun onTrimMemory(level: Int) {
+                if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+                    level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+                    level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+                    Apps.trim()
+                    // photos only go when memory is really tight; the panel can do without them
+                    if (level != ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) NotifBuffer.dropImages()
+                }
+            }
         })
         lastRotation = rotation()
         val dm = ctx.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
@@ -154,6 +194,62 @@ object GlowController {
         }
         runCatching { registerSystemReceiver(ctx, power, f) }
         updatePower(runCatching { ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }.getOrNull())
+        checkPause()
+        // the corner lines and their touch zones; without this the Corners tab does nothing
+        CornerController.init(ctx)
+    }
+
+    /** The window manager and window type Glint draws with right now (corners use the same). */
+    fun windowManager(): WindowManager = wm
+    /** True while the lock-screen accessibility service is connected and drawing. */
+    fun accessOn(): Boolean = accessWm != null
+    fun windowType(): Int = winType
+
+    // ---------------------------------------------------------------- quiet the glows for a while
+
+    private val pauseEnd = Runnable { checkPause() }
+
+    /** Pauses every glow until [at] (wall-clock millis); 0 resumes now. */
+    fun pauseUntil(at: Long) {
+        if (!::ctx.isInitialized) return
+        Prefs.raw().edit().putLong("paused_until", at).apply()
+        main.removeCallbacks(pauseEnd)
+        if (at <= System.currentTimeMillis()) { if (Prefs.paused) setPaused(false); notifyChanged(); return }
+        setPaused(true)
+        main.postDelayed(pauseEnd, (at - System.currentTimeMillis()).coerceAtMost(6 * 3600_000L))
+        notifyChanged()
+    }
+
+    /** Ends a timed pause that has run out (also checked when the screen turns on). */
+    fun checkPause() {
+        if (!::ctx.isInitialized) return
+        val at = Prefs.raw().getLong("paused_until", 0L)
+        if (at == 0L) return
+        val left = at - System.currentTimeMillis()
+        if (left <= 0) {
+            Prefs.raw().edit().putLong("paused_until", 0L).apply()
+            if (Prefs.paused) setPaused(false); notifyChanged()
+        } else {
+            main.removeCallbacks(pauseEnd)
+            main.postDelayed(pauseEnd, left.coerceAtMost(6 * 3600_000L))
+        }
+    }
+
+    /** When a timed pause ends, or 0. */
+    fun pausedUntil(): Long = if (::ctx.isInitialized && Prefs.paused) Prefs.raw().getLong("paused_until", 0L) else 0L
+
+    /** Quiet-hours check cached for 1 second so every glow frame doesn't rebuild a Calendar. */
+    @Volatile private var quietCached = false
+    @Volatile private var quietCheckedAt = 0L
+
+    /** True when quiet hours are active (cached briefly). */
+    fun quietNowCached(): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - quietCheckedAt >= 1000L) {
+            quietCheckedAt = now
+            quietCached = Rules.quietNow()
+        }
+        return quietCached
     }
 
     // ---------------------------------------------------------------- battery saver
@@ -182,7 +278,7 @@ object GlowController {
     fun refreshPower() {
         if (!::ctx.isInitialized) return
         val pm = ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
-        val low = Prefs.batterySaver && ((batteryPct <= 15 && !charging) || pm.isPowerSaveMode)
+        val low = Prefs.reduceMotion || (Prefs.batterySaver && ((batteryPct <= 15 && !charging) || pm.isPowerSaveMode))
         if (low == lowPower) return
         lowPower = low
         for (s in strips.values) s.view.invalidate()
@@ -201,15 +297,8 @@ object GlowController {
      * the same physical edge of the phone when it's turned sideways, so its screen edge and the
      * direction it is measured along change with the rotation.
      */
-    fun screenEdge(g: Glow): Pair<Int, Boolean> {
-        if (!Prefs.followRotation) return g.edge to false
-        return when (rotation()) {
-            1 -> when (g.edge) { 0 -> 3 to false; 2 -> 0 to true; 1 -> 2 to false; else -> 1 to true }
-            2 -> when (g.edge) { 0 -> 1 to true; 1 -> 0 to true; 2 -> 3 to true; else -> 2 to true }
-            3 -> when (g.edge) { 0 -> 2 to true; 2 -> 1 to false; 1 -> 3 to true; else -> 0 to false }
-            else -> g.edge to false
-        }
-    }
+    fun screenEdge(g: Glow): Pair<Int, Boolean> =
+        screenEdgeForRotation(g.edge, rotation(), Prefs.followRotation)
 
     // ---------------------------------------------------------------- state
 
@@ -243,12 +332,14 @@ object GlowController {
         if (!::ctx.isInitialized) return
         val next = svc?.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
         if (next === accessWm) return
+        removeUndoPill()
         closePanel(clearRead = false)
         for (id in strips.keys.toList()) removeStrip(id)
         for (id in bubbles.keys.toList()) removeBubble(id)
         accessWm = next
         segVersion++
         for (id in active.keys.toList()) show(id)
+        CornerController.rebuild()
         if (next != null && LockActivity.showing) LockActivity.refresh()
         notifyChanged()
     }
@@ -269,6 +360,18 @@ object GlowController {
     fun segmentsVersion(): Int = segVersion
     fun heldIds(): Set<String> = held.toSet()
 
+    /** Pauses or resumes every glow (Quick Settings tile). Resume re-lights what's still in the shade. */
+    fun setPaused(paused: Boolean) {
+        if (!::ctx.isInitialized) return
+        Prefs.paused = paused
+        if (paused) {
+            closePanel(clearRead = false)
+            active.keys.toList().forEach { hide(it) }
+        } else {
+            EdgeListener.rescan()
+        }
+    }
+
     fun addListener(l: () -> Unit) { listeners.add(l) }
     fun removeListener(l: () -> Unit) { listeners.remove(l) }
     private fun notifyChanged() = listeners.toList().forEach { it() }
@@ -281,13 +384,16 @@ object GlowController {
         if (!::ctx.isInitialized) return
         val g = Store.get(id) ?: return
         if (!g.enabled) return
+        // paused from the Quick Settings tile: track arrivals, but light nothing
+        if (!test && Prefs.paused) return
         if (!test && Quiet.shouldHold(ctx)) {
             held.add(id)
             if (!quietPolling) { quietPolling = true; main.postDelayed(quietPoll, 2500) }
             notifyChanged()
             return
         }
-        reveal(id, wake = !quietly, autoOpen = !quietly)
+        val loud = test || Rules.wakeAllowed(g)
+        reveal(id, wake = !quietly && loud, autoOpen = !quietly && loud)
     }
 
     private fun reveal(id: String, wake: Boolean, autoOpen: Boolean = wake) {
@@ -295,10 +401,26 @@ object GlowController {
         segVersion++
         show(id)
         if (panelId == id) refreshPanel()
-        val canOpen = Waker.interactive(ctx) && !Waker.locked(ctx)
+        val canOpen = Waker.interactive(ctx, fresh = true) && !Waker.locked(ctx)
         if (autoOpen && Prefs.openOnArrival && canOpen && panelId != id) openPeek(id)
         if (wake) Waker.onArrival(ctx) else if (LockActivity.showing) LockActivity.refresh()
+        if (wake || autoOpen) announce(id)
         notifyChanged()
+    }
+
+    /** Tells TalkBack (or another screen reader) that a glow lit: "WhatsApp glowing, 3 new". */
+    private fun announce(id: String) {
+        if (!Prefs.announce) return
+        val am = ctx.getSystemService(Context.ACCESSIBILITY_SERVICE) as? android.view.accessibility.AccessibilityManager ?: return
+        if (!am.isEnabled || !am.isTouchExplorationEnabled) return
+        val g = Store.get(id) ?: return
+        val n = NotifBuffer.unreadCount(id)
+        @Suppress("DEPRECATION")
+        val e = android.view.accessibility.AccessibilityEvent.obtain(android.view.accessibility.AccessibilityEvent.TYPE_ANNOUNCEMENT)
+        e.packageName = ctx.packageName
+        e.className = javaClass.name
+        e.text.add(if (n > 0) trf("%1\$s glowing, %2\$d new", g.label, n) else trf("%s glowing", g.label))
+        runCatching { am.sendAccessibilityEvent(e) }
     }
 
     /** "Try it on this phone": a sample notification for this glow. */
@@ -316,13 +438,78 @@ object GlowController {
         arrive(id, test = true)
     }
 
+    private fun rememberClear(id: String, rows: List<NotifBuffer.Row>) {
+        if (rows.isEmpty()) return
+        val same = undoGlow == id
+        if (!same && undoGlow != null) commitUndo()
+        undoGlow = id
+        undoRows = (if (same) undoRows + rows else rows).distinctBy { it.key }
+        main.removeCallbacks(undoExpire)
+        main.postDelayed(undoExpire, UNDO_MS)
+    }
+
+    private fun commitUndo() {
+        main.removeCallbacks(undoExpire)
+        removeUndoPill()
+        val id = undoGlow
+        val rows = undoRows
+        undoGlow = null
+        undoRows = emptyList()
+        if (rows.isNotEmpty() && Prefs.clearShadeOnReply) {
+            // one look at the shade for all rows; null (can't tell) counts as "still there"
+            val shade = EdgeListener.shadeKeys()
+            for (r in rows) {
+                if (NotifBuffer.find(r.key) == null && (shade == null || r.key in shade)) {
+                    EdgeListener.clearFromShade(r.key, null)
+                }
+            }
+        }
+        NotifBuffer.pruneImages()
+        if (id != null) {
+            if (NotifBuffer.count(id) == 0) hide(id) else rowsChanged(id)
+        }
+    }
+
+    private fun restoreCleared(): Boolean {
+        val id = undoGlow ?: return false
+        val rows = undoRows
+        main.removeCallbacks(undoExpire)
+        removeUndoPill()
+        undoGlow = null
+        undoRows = emptyList()
+        // inShade fails open when the listener is down: rows may briefly reappear even if their
+        // notification was already dismissed. scanActive() prunes them on the next reconnect.
+        val shade = EdgeListener.shadeKeys()
+        val alive = rows.filter { it.key.startsWith("glint-test-") || shade == null || it.key in shade }
+        if (alive.isEmpty()) return false
+        NotifBuffer.restore(alive)
+        if (isActive(id)) rowsChanged(id) else arrive(id, quietly = true)
+        return true
+    }
+
     /** Rows for this glow changed (cleared, read elsewhere). */
     fun rowsChanged(id: String) {
-        if (NotifBuffer.count(id) == 0) { hide(id); return }
+        if (NotifBuffer.count(id) == 0) {
+            // nothing left to read: put the panel away rather than leave an empty card on screen
+            if (panelId == id) closeEmptyPanel(id) else hide(id)
+            return
+        }
         if (panelId == id) refreshPanel()
+        strips[id]?.touch?.contentDescription = describe(id)
         bubbles[id]?.first?.invalidate()
         if (LockActivity.showing) LockActivity.refresh()
         notifyChanged()
+    }
+
+    /** What screen readers say for a glow's touch target: app, how much is waiting, how to use it. */
+    private fun describe(id: String): CharSequence {
+        val g = Store.get(id) ?: return ""
+        val n = NotifBuffer.unreadCount(id)
+        val sb = StringBuilder(g.label).append(". ")
+        sb.append(if (n == 1) tr("1 new message") else trf("%d new messages", n))
+        if (Prefs.doubleTap) sb.append(". ").append(tr("Tap twice to clear"))
+        sb.append(". ").append(tr("Tap to open"))
+        return sb
     }
 
     fun hide(id: String) {
@@ -337,11 +524,39 @@ object GlowController {
         notifyChanged()
     }
 
+    /**
+     * The panel ran out of rows: close it, and if the clear can still be undone leave the same
+     * "Cleared · Undo" chip beside the glow that a double-tap clear leaves behind.
+     */
+    private fun closeEmptyPanel(id: String) {
+        val (w, _) = ScreenSize.current(ctx)
+        // where the chip goes: the glow's run on the edge, or the parked bubble's spot
+        val seg = strips[id]?.let { Seg(it.edge, it.start, it.len) }
+            ?: bubbles[id]?.second?.let { lp ->
+                val edge = if (lp.x + ctx.dp(30) < w / 2) 0 else 1
+                Seg(edge, lp.y.toFloat(), ctx.dp(60).toFloat())
+            }
+        val undoable = undoGlow == id && undoRows.isNotEmpty()
+        closePanel(clearRead = false, keepUndo = true)
+        hide(id)
+        if (undoable && seg != null) showUndoPill(seg)
+    }
+
     /** Called by the edit screen after any change. */
     fun glowChanged(id: String) {
         if (!::ctx.isInitialized) return
         val g = Store.get(id)
-        if (g == null) { NotifBuffer.clear(id); parked.remove(id); hide(id); return }
+        if (g == null) {
+            if (undoGlow == id) {
+                main.removeCallbacks(undoExpire)
+                undoGlow = null
+                undoRows = emptyList()
+            }
+            NotifBuffer.clear(id)
+            parked.remove(id)
+            hide(id)
+            return
+        }
         if (!g.enabled) { hide(id); return }
         // strips read their glow live; re-placing picks up edge, spot, length, thickness and bloom
         segVersion++
@@ -404,57 +619,13 @@ object GlowController {
 
     /** Natural ranges of each glow, with overlapping glows on the same edge sharing the spot equally. */
     fun segments(ids: Collection<String>, w: Float, h: Float): Map<String, Seg> {
-        val out = HashMap<String, Seg>()
-        val gap = ctx.dpf(6f)
-        val minLen = ctx.dpf(12f)
-        for (edge in 0..3) {
-            val primary = if (edge < 2) h else w
-            val items = ids.mapNotNull { Store.get(it) }.filter { screenEdge(it).first == edge }.map { g ->
-                val len = (g.length * primary).coerceIn(minLen.coerceAtMost(primary), primary)
-                val pos = if (screenEdge(g).second) 1f - g.position else g.position
-                val s = pos.coerceIn(0f, 1f) * (primary - len)
-                Triple(g.id, s, s + len)
-            }.sortedBy { it.second }
-            val shares = ArrayList<Share>()
-            var i = 0
-            while (i < items.size) {
-                var j = i
-                val st = items[i].second
-                var end = items[i].third
-                while (j + 1 < items.size && items[j + 1].second < end) { j++; end = maxOf(end, items[j].third) }
-                val n = j - i + 1
-                if (n == 1) {
-                    val len = end - st
-                    val from = st.coerceIn(0f, (primary - len).coerceAtLeast(0f))
-                    shares.add(Share(listOf(items[i].first), from, len, len))
-                } else {
-                    // share the spot; when it's too short for everyone, shrink the gaps first, then grow the
-                    // spot (kept on screen), so no glow ever gets a zero or negative length
-                    val span = end - st
-                    val g2 = gap.coerceAtMost(((span - n * minLen) / (n - 1)).coerceAtLeast(0f))
-                    val slice = ((span - g2 * (n - 1)) / n).coerceAtLeast(minLen)
-                    val total = slice * n + g2 * (n - 1)
-                    val from = st.coerceIn(0f, (primary - total).coerceAtLeast(0f))
-                    shares.add(Share((0 until n).map { items[i + it].first }, from, slice, slice + g2))
-                }
-                i = j + 1
-            }
-            // grown clusters may now cover a neighbour: push later ones right, then pull all back on screen
-            var prevEnd = 0f
-            for (s in shares) {
-                s.from = maxOf(s.from, prevEnd)
-                prevEnd = s.end
-            }
-            val overflow = prevEnd - primary
-            if (overflow > 0f) {
-                val shift = minOf(overflow, shares.first().from)
-                for (s in shares) s.from -= shift
-            }
-            for (s in shares) for (k in s.ids.indices) {
-                out[s.ids[k]] = Seg(edge, s.from + k * s.step, s.len)
+        val specs = ids.mapNotNull { id ->
+            Store.get(id)?.let { g ->
+                val (edge, reversed) = screenEdge(g)
+                GlowSegSpec(g.id, edge, reversed, g.position, g.length)
             }
         }
-        return out
+        return layoutSegments(specs, w, h, ctx.dpf(6f), ctx.dpf(12f))
     }
 
     private fun layoutStrips() {
@@ -472,7 +643,8 @@ object GlowController {
         s.edge = edge; s.start = start; s.len = len
         val thick = ctx.dpf(g.thickness.toFloat())
         val pad = ctx.dpf(g.bloom.toFloat()) * 2.4f + thick
-        val tw = maxOf(thick, ctx.dpf(22f))
+        // "Easier to tap glows" widens the touch area; the light itself stays the same
+        val tw = maxOf(thick, ctx.dpf(if (Prefs.wideTouch) 36f else 22f))
         s.view.pad = pad
         s.view.stripLen = len
         s.view.edge = edge
@@ -489,6 +661,7 @@ object GlowController {
         }
         runCatching { wm.updateViewLayout(s.vis, s.vlp) }
         runCatching { wm.updateViewLayout(s.touch, s.tlp) }
+        s.touch.contentDescription = describe(s.id)
     }
 
     private fun overlayLp(touchable: Boolean): WindowManager.LayoutParams {
@@ -513,12 +686,29 @@ object GlowController {
         Store.get(id) ?: return null
         val view = GlowView(ctx, id)
         val vis = FrameLayout(ctx).apply { addView(view, FrameLayout.LayoutParams(MATCH, MATCH)) }
-        val touch = View(ctx)
+        val touch = View(ctx).apply { contentDescription = describe(id) }
         val s = Strip(id, view, vis, overlayLp(false), touch, overlayLp(true))
 
         var x0 = 0f; var y0 = 0f; var mode = 0; var startAt = 0f
+        var lastTapAt = 0L
         val hold = Runnable {
-            if (mode == 0) { mode = 2; touch.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }
+            if (mode == 0) { mode = 2; Haptics.heavy(touch.context) }
+        }
+        val tapOpen = Runnable { if (Store.get(id)?.enabled == true) openPeek(id) }
+        /**
+         * Two taps in quick succession: clear this glow without opening anything. Like swiping rows
+         * away in the panel, it can be undone for a few seconds, and it only leaves the notification
+         * shade when "Clear from the notification shade too" is on (that happens when the undo window ends).
+         */
+        fun dismiss() {
+            val rows = NotifBuffer.rows(id)
+            if (rows.isEmpty()) return
+            Haptics.click(touch.context)
+            val where = Seg(s.edge, s.start, s.len)
+            NotifBuffer.clear(id, keepImages = true)
+            rememberClear(id, rows)
+            hide(id)
+            showUndoPill(where)
         }
         touch.setOnTouchListener { v, ev ->
             val g = Store.get(id) ?: return@setOnTouchListener false
@@ -528,6 +718,7 @@ object GlowController {
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     x0 = ev.rawX; y0 = ev.rawY; mode = 0; startAt = s.start
+                    main.removeCallbacks(tapOpen)
                     main.postDelayed(hold, 380)
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -542,12 +733,26 @@ object GlowController {
                         place(s, s.edge, (startAt + along).coerceIn(0f, primary - s.len), s.len, w, h)
                     } else if (mode == 3 && inward > ctx.dpf(56f)) {
                         mode = 4
-                        if (Prefs.swipeToOpen) openPeek(id)
+                        if (prefs.swipeToOpen) openPeek(id)
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     main.removeCallbacks(hold)
-                    if (mode == 0 && ev.actionMasked == MotionEvent.ACTION_UP && Prefs.tapToOpen) openPeek(id)
+                    if (mode == 0 && ev.actionMasked == MotionEvent.ACTION_UP) {
+                        val now = SystemClock.elapsedRealtime()
+                        if (Prefs.doubleTap && now - lastTapAt < DOUBLE_TAP_MS) {
+                            lastTapAt = 0
+                            main.removeCallbacks(tapOpen)
+                            dismiss()
+                        } else {
+                            lastTapAt = now
+                            if (Prefs.tapToOpen) {
+                                // with the gesture on, a moment's pause separates one tap from two
+                                main.removeCallbacks(tapOpen)
+                                if (Prefs.doubleTap) main.postDelayed(tapOpen, DOUBLE_TAP_MS) else tapOpen.run()
+                            }
+                        }
+                    }
                     if (mode == 2) {
                         val natural = (g.length * primary).coerceIn(ctx.dpf(24f), primary)
                         val onScreen = (s.start / (primary - natural).coerceAtLeast(1f)).coerceIn(0f, 1f)
@@ -562,8 +767,15 @@ object GlowController {
             v.performClick()
             true
         }
-        runCatching { wm.addView(vis, s.vlp) }.onFailure { return null }
-        runCatching { wm.addView(touch, s.tlp) }
+        runCatching { wm.addView(vis, s.vlp) }.onFailure {
+            LogBuffer.tag("GlowController", "failed to add strip view for $id")
+            return null
+        }
+        runCatching { wm.addView(touch, s.tlp) }.onFailure {
+            LogBuffer.tag("GlowController", "failed to add touch view for $id")
+            runCatching { wm.removeView(vis) }
+            return null
+        }
         strips[id] = s
         lockChanged()
         startFrames()
@@ -597,7 +809,10 @@ object GlowController {
         }
         val slp = overlayLp(true).apply { width = MATCH; height = MATCH; alpha = 1f }
         // no window, no panel: never leave a half-built panel behind
-        if (runCatching { wm.addView(sc, slp) }.isFailure) { panelId = null; return }
+        if (runCatching { wm.addView(sc, slp) }.isFailure) {
+            LogBuffer.tag("GlowController", "failed to add scrim for panel $id")
+            panelId = null; return
+        }
         scrim = sc
 
         val win = PanelFrame(ctx) { closePanel() }
@@ -633,19 +848,72 @@ object GlowController {
     }
 
     private fun refreshPanel() {
-        // don't rebuild under someone who is typing a reply
-        if (replying) return
         val id = panelId ?: return
         val g = Store.get(id) ?: return
         val win = panelWin ?: return
+        // skip the full rebuild when the row set is unchanged (e.g. rapid rowsChanged calls)
+        val keys = NotifBuffer.rows(g.id).map { it.key }
+        if (keys == lastPanelRowKeys) return
+        lastPanelRowKeys = keys
+
+        // Save reply state if the user is typing, so we can restore it after rebuild
+        var pendingText: String? = null
+        var pendingRowKey: String? = null
+        if (replying) {
+            val currentField = findEditText(win)
+            pendingText = currentField?.text?.toString()
+            pendingRowKey = currentField?.tag?.toString()
+        }
+
         win.removeAllViews()
         win.addView(PeekPanel.build(ctx, g, overlayHost(id)))
+
+        // Restore reply state if typing: put the typed text back, show the reply bar, re-focus
+        if (replying && pendingRowKey != null) {
+            val newField = findEditTextByTag(win, pendingRowKey)
+            if (newField != null) {
+                newField.setText(pendingText)
+                newField.setSelection(newField.text.length)
+                // reveal the reply bar + templates that rebuild() hid
+                val bar = newField.parent as? View
+                bar?.visibility = View.VISIBLE
+                val barBox = bar?.parent as? ViewGroup
+                val templates = barBox?.getChildAt(0)
+                if (templates is ViewGroup && templates.childCount > 0) templates.visibility = View.VISIBLE
+                panelKeyboard(newField)
+            }
+        }
+
         val lp = panelPanelLp ?: return
         win.post {
             val (w, h) = ScreenSize.current(ctx)
             placePanel(lp, g, id, win.height, w, h)
             runCatching { wm.updateViewLayout(win, lp) }
         }
+    }
+
+    /** Find the first EditText anywhere under [root]. */
+    private fun findEditText(root: View): EditText? {
+        if (root is EditText) return root
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                val found = findEditText(root.getChildAt(i))
+                if (found != null) return found
+            }
+        }
+        return null
+    }
+
+    /** Find the EditText under [root] whose tag equals [tag]. */
+    private fun findEditTextByTag(root: View, tag: String): EditText? {
+        if (root is EditText && root.tag == tag) return root
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                val found = findEditTextByTag(root.getChildAt(i), tag)
+                if (found != null) return found
+            }
+        }
+        return null
     }
 
     /** Where along its edge a glow (or its parked bubble) sits: the panel opens right there. */
@@ -662,62 +930,84 @@ object GlowController {
 
     /** Puts the panel beside its glow, centred on it, kept fully on screen. */
     private fun placePanel(lp: WindowManager.LayoutParams, g: Glow, id: String, panelH: Int, w: Float, h: Float) {
-        val pw = lp.width
-        val margin = ctx.dp(10)
-        val top = ctx.dp(36)
-        val bottom = ctx.dp(20)
         val at = anchorAlong(id, g, w, h)
-        fun clamp(v: Float, lo: Int, hi: Int) = v.toInt().coerceIn(lo, maxOf(lo, hi))
         // the edge the glow is on right now (it moves when the phone is turned)
-        val edge = screenEdge(g).first
-        when (edge) {
-            0, 1 -> {
-                lp.x = if (edge == 0) margin else (w - pw - margin).toInt()
-                lp.y = clamp(at - panelH / 2f, top, (h - panelH - bottom).toInt())
-            }
-            else -> {
-                lp.x = clamp(at - pw / 2f, margin, (w - pw - margin).toInt())
-                lp.y = if (edge == 2) top else (h - panelH - bottom).toInt().coerceAtLeast(top)
-            }
-        }
+        val p = panelPlacement(
+            edge = screenEdge(g).first,
+            anchor = at,
+            panelW = lp.width,
+            panelH = panelH,
+            w = w,
+            h = h,
+            margin = ctx.dp(10),
+            top = ctx.dp(36),
+            bottom = ctx.dp(20)
+        )
+        lp.x = p.x
+        lp.y = p.y
     }
 
-    /** Closes the panel. With "Clear after reading" on, what was shown counts as read. */
-    fun closePanel(clearRead: Boolean = true) {
+    /**
+     * Closes the panel. With "Clear after reading" on, what was shown counts as read.
+     * [keepUndo] leaves a pending "Cleared · Undo" window running — used when the panel closes
+     * because it ran out of rows, where the undo chip takes over outside the panel.
+     */
+    fun closePanel(clearRead: Boolean = true, keepUndo: Boolean = false) {
         val id = panelId
         if (replying) panelKeyboard(null)
         replying = false
         panelWin?.let { runCatching { wm.removeView(it) } }
         scrim?.let { runCatching { wm.removeView(it) } }
         panelWin = null; scrim = null; panelId = null; panelPanelLp = null; panelRestoreY = null
+        lastPanelRowKeys = emptyList()
         if (clearRead && id != null && Prefs.clearAfterReading) {
             NotifBuffer.dismissAll(id)
             hide(id)
         }
+        // only close out this panel's undo window; another glow's pending undo keeps its timer
+        if (!keepUndo && undoGlow != null && undoGlow == id) commitUndo()
     }
 
     private fun overlayHost(id: String) = object : PeekPanel.Host {
         override val canBubble = true
         override fun close() = closePanel()
         override fun open(row: NotifBuffer.Row) {
-            openRow(ctx, row)
+            // nothing opened (the app has no way to show it): keep the message and the panel
+            if (!openRow(ctx, row)) return
             // opened = read
             if (Prefs.clearAfterReading) NotifBuffer.dismiss(row)
-            else if (Prefs.clearShadeOnReply) EdgeListener.clearFromShade(row.key)
+            else if (Prefs.clearShadeOnReply) EdgeListener.clearFromShade(row.key, null)
             closePanel()
             rowsChanged(id)
         }
-        override fun cleared(row: NotifBuffer.Row) { NotifBuffer.dismiss(row); rowsChanged(id) }
-        override fun clearAll() { NotifBuffer.dismissAll(id); closePanel(clearRead = false); hide(id) }
+        override fun cleared(row: NotifBuffer.Row) {
+            NotifBuffer.drop(row, keepImage = true)
+            rememberClear(id, listOf(row))
+            rowsChanged(id)
+        }
+        override fun clearAll() {
+            val rows = NotifBuffer.rows(id)
+            if (rows.isEmpty()) return
+            NotifBuffer.clear(id, keepImages = true)
+            rememberClear(id, rows)
+            rowsChanged(id)
+        }
         override fun openApp(pkg: String) { launch(ctx, pkg); closePanel() }
         override fun openLink(url: String) { if (openLink(ctx, url)) closePanel() }
         override fun toBubble(rawX: Float, rawY: Float) { main.post { park(id, rawX, rawY) } }
-        override fun reply(row: NotifBuffer.Row, text: String): Boolean = Replier.send(ctx, row, text)
+        override fun reply(row: NotifBuffer.Row, text: String, replyAll: Boolean): Boolean =
+            Replier.send(ctx, row, text, replyAll)
         override fun markRead(row: NotifBuffer.Row): Boolean = row.markRead?.let { Replier.fire(ctx, it) } ?: false
+        override fun action(row: NotifBuffer.Row, action: Notification.Action): Boolean = Replier.fire(ctx, action)
+        override fun snooze(row: NotifBuffer.Row, durationMs: Long): Boolean = EdgeListener.snooze(row.key, durationMs)
+        override fun snoozed(row: NotifBuffer.Row) { NotifBuffer.drop(row); rowsChanged(id) }
+        override fun undoCount(): Int = if (undoGlow == id) undoRows.size else 0
+        override fun undoClear(): Boolean = restoreCleared()
         override fun keyboard(field: android.widget.EditText?) = panelKeyboard(field)
     }
 
     /** Lets the panel take typing (and lifts it above the keyboard), or gives focus back to the app below. */
+    @Suppress("DEPRECATION")
     private fun panelKeyboard(field: android.widget.EditText?) {
         val win = panelWin ?: return
         val lp = panelPanelLp ?: return
@@ -740,6 +1030,42 @@ object GlowController {
             lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
             runCatching { wm.updateViewLayout(win, lp) }
         }
+    }
+
+    // ---------------------------------------------------------------- undo chip
+
+    /** "Cleared · Undo" beside where the glow was, for as long as the undo window lasts. */
+    private fun showUndoPill(at: Seg) {
+        removeUndoPill()
+        if (!canDraw()) return
+        val pill = ui.hbox().apply {
+            setPadding(ctx.dp(14), ctx.dp(9), ctx.dp(16), ctx.dp(9))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = ctx.dpf(20f); setColor(0xF51E1E23.toInt()); setStroke(ctx.dp(1), C.LINE_STRONG)
+            }
+            addView(ui.lucide(R.drawable.lc_undo_2, 15, C.TEXT).apply {
+                (layoutParams as android.widget.LinearLayout.LayoutParams).marginEnd = ctx.dp(8)
+            })
+            addView(ui.text(tr("Cleared · Undo"), 13.5f, C.TEXT, F.medium))
+            contentDescription = tr("Cleared. Tap to undo")
+            setOnClickListener { restoreCleared() }
+        }
+        val (w, h) = ScreenSize.current(ctx)
+        val lp = overlayLp(true).apply { width = WRAP; height = WRAP; alpha = 1f }
+        val gap = ctx.dp(14)
+        val mid = (at.start + at.len / 2f).toInt()
+        when (at.edge) {
+            0 -> { lp.gravity = Gravity.TOP or Gravity.START; lp.x = gap; lp.y = (mid - ctx.dp(18)).coerceIn(0, h.toInt()) }
+            1 -> { lp.gravity = Gravity.TOP or Gravity.END; lp.x = gap; lp.y = (mid - ctx.dp(18)).coerceIn(0, h.toInt()) }
+            2 -> { lp.gravity = Gravity.TOP or Gravity.START; lp.x = (mid - ctx.dp(60)).coerceIn(0, w.toInt()); lp.y = ctx.dp(36) }
+            else -> { lp.gravity = Gravity.BOTTOM or Gravity.START; lp.x = (mid - ctx.dp(60)).coerceIn(0, w.toInt()); lp.y = ctx.dp(36) }
+        }
+        if (runCatching { wm.addView(pill, lp) }.isSuccess) undoPill = pill
+    }
+
+    private fun removeUndoPill() {
+        undoPill?.let { runCatching { wm.removeView(it) } }
+        undoPill = null
     }
 
     // ---------------------------------------------------------------- bubbles
@@ -816,8 +1142,8 @@ object GlowController {
         }.isSuccess
     }
 
-    fun openRow(c: Context, row: NotifBuffer.Row) {
-        if (Waker.locked(ctx) && c !is android.app.Activity) { LockActivity.unlockThen(ctx) { openRow(ctx, row) }; return }
+    fun openRow(c: Context, row: NotifBuffer.Row): Boolean {
+        if (Waker.locked(ctx) && c !is android.app.Activity) { LockActivity.unlockThen(ctx) { openRow(ctx, row) }; return true }
         val pi = row.pi
         if (pi != null) {
             val ok = runCatching {
@@ -829,18 +1155,19 @@ object GlowController {
                 }
                 pi.send(c, 0, null, null, null, null, opts.toBundle())
             }.isSuccess
-            if (ok) return
+            if (ok) return true
         }
-        launch(c, row.pkg)
+        return launch(c, row.pkg)
     }
 
-    fun launch(c: Context, pkg: String) {
-        if (Waker.locked(ctx) && c !is android.app.Activity) { LockActivity.unlockThen(ctx) { launch(ctx, pkg) }; return }
-        runCatching {
-            val i = c.packageManager.getLaunchIntentForPackage(pkg) ?: return
+    fun launch(c: Context, pkg: String): Boolean {
+        if (Waker.locked(ctx) && c !is android.app.Activity) { LockActivity.unlockThen(ctx) { launch(ctx, pkg) }; return true }
+        return runCatching {
+            val i = c.packageManager.getLaunchIntentForPackage(pkg) ?: return false
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             c.startActivity(i)
-        }
+            true
+        }.getOrDefault(false)
     }
 }
 
