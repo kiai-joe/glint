@@ -4,4 +4,20 @@
         <item name="android:enforceNavigationBarContrast">false</item>
         <item name="android:enforceStatusBarContrast">false</item>
     </style>
+    <style name="Theme.Glint.Light" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/glint_bg_light</item>
+        <item name="android:colorBackground">@color/glint_bg_light</item>
+        <item name="android:colorAccent">@color/glint_text_light</item>
+        <item name="android:colorPrimary">@color/glint_bg_light</item>
+        <item name="android:colorPrimaryDark">@color/glint_bg_light</item>
+        <item name="android:textColorPrimary">@color/glint_text_light</item>
+        <item name="android:textColorSecondary">@color/glint_dim_light</item>
+        <item name="android:textColorHint">@color/glint_dim_light</item>
+        <item name="android:textCursorDrawable">@null</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+    </style>
 </resources>

@@ -154,7 +154,7 @@ class Ui(val c: Context) {
         addView(text(tr(label), 13.5f, C.TEXT, F.medium))
         setOnClickListener { onClick() }
         foreground = android.graphics.drawable.RippleDrawable(
-            android.content.res.ColorStateList.valueOf(0x1FFFFFFF), null,
+            android.content.res.ColorStateList.valueOf(C.RIPPLE), null,
             GradientDrawable().apply { cornerRadius = c.dpf(20f); setColor(Color.WHITE) })
         contentDescription = label
     }
@@ -167,7 +167,7 @@ class Ui(val c: Context) {
 
     private fun pressable(v: View) {
         v.foreground = android.graphics.drawable.RippleDrawable(
-            android.content.res.ColorStateList.valueOf(0x1FFFFFFF), null, ColorDrawableCompat.white())
+            android.content.res.ColorStateList.valueOf(C.RIPPLE), null, ColorDrawableCompat.white())
     }
 
     /**
@@ -603,9 +603,9 @@ class PhoneView(c: Context, var interactive: Boolean = false) : View(c) {
         cv.drawRoundRect(rf, radius, radius, p)
         p.shader = null
         if (lockScreen) {
-            clockP.typeface = F.light; clockP.color = C.TEXT; clockP.textSize = width * 0.24f
+            clockP.typeface = F.light; clockP.color = D.TEXT; clockP.textSize = width * 0.24f
             cv.drawText("19:42", width / 2f, height * 0.3f, clockP)
-            clockP.typeface = F.body; clockP.color = C.DIM; clockP.textSize = width * 0.07f
+            clockP.typeface = F.body; clockP.color = D.DIM; clockP.textSize = width * 0.07f
             // the date only changes once a day
             val day = java.time.LocalDate.now().toEpochDay()
             if (day != dateDay) { dateDay = day; dateText = java.text.SimpleDateFormat("EEE d MMM", L.locale()).format(java.util.Date()) }
@@ -711,23 +711,51 @@ object ScreenSize {
 abstract class Page : Activity() {
     lateinit var ui: Ui
 
+    /** Light or dark when this screen was built; a change in Settings rebuilds it on return. */
+    private var builtLight = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        Prefs.init(this)
+        builtLight = Theme.apply(this)
+        // the window, dialogs and pickers follow the same appearance as Glint's own views
+        setTheme(if (builtLight) R.style.Theme_Glint_Light else R.style.Theme_Glint)
         super.onCreate(savedInstanceState)
         F.init(this)
         Store.init(this)
-        C.contrast = Prefs.highContrast
         GlowController.init(this)
         ui = Ui(this)
         edgeToEdge()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // appearance or contrast changed on another screen: rebuild this one to match
+        val light = Theme.apply(this)
+        if (light != builtLight || window.decorView.tag != C.contrast) {
+            if (window.decorView.tag != null) { recreate(); return }
+        }
+        window.decorView.tag = C.contrast
     }
 
     @Suppress("DEPRECATION")
     private fun edgeToEdge() {
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
-        if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
-        else window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+        window.decorView.setBackgroundColor(C.BG)
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+            val dark = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            window.insetsController?.setSystemBarsAppearance(if (C.light) dark else 0, dark)
+        } else {
+            var flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
                 View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            if (C.light) {
+                flags = flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                if (Build.VERSION.SDK_INT >= 27) flags = flags or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            }
+            window.decorView.systemUiVisibility = flags
+        }
     }
 
     /** Sets [content] as the page, scrolling, with side gutters and system-bar insets. */

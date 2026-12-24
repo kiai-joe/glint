@@ -122,7 +122,7 @@ class RulerView(c: Context, private val frame: CornerFrame, private val scale: C
         for (v in scale.min..scale.max) {
             val (dist, horiz) = place(v.toFloat())
             val fade = (1f - (dist - base) / (300 * d)).coerceIn(0.12f, 1f)
-            val color = if (scale.amber(v)) C.WARN else C.TEXT
+            val color = if (scale.amber(v)) D.WARN else D.TEXT
             val major = scale.major(v)
             val len = if (major) 20 * d else if (scale.mid(v)) 12 * d else 7 * d
             tick(dist, horiz, len, if (major) 1.4f * d else 1f * d, color, fade, if (major) scale.label(v) else null)
@@ -135,7 +135,7 @@ class RulerView(c: Context, private val frame: CornerFrame, private val scale: C
 
         // the fixed pointer
         val cur = pos.roundToInt().coerceIn(scale.min, scale.max)
-        val accent = if (scale.amber(cur)) C.WARN else C.TEXT
+        val accent = if (scale.amber(cur)) D.WARN else D.TEXT
         p.color = accent; p.alpha = 255; p.strokeWidth = 2.2f * d
         cv.drawLine(f.cx + f.hx * 3 * d, f.cy + f.vy * 3 * d, f.cx + f.hx * 34 * d, f.cy + f.vy * 34 * d, p)
 
@@ -151,10 +151,10 @@ class RulerView(c: Context, private val frame: CornerFrame, private val scale: C
         cv.drawText(scale.title(cur).uppercase(L.locale()), centerX, numberBase + 22 * d, t)
         t.letterSpacing = 0f; t.typeface = F.body; t.textSize = 12 * d
         var y = numberBase + 42 * d
-        detail?.let { t.color = C.DIM; cv.drawText(it, centerX, y, t); y += 18 * d }
-        note?.let { t.color = C.WARN; cv.drawText(it, centerX, y, t); y += 18 * d }
+        detail?.let { t.color = D.DIM; cv.drawText(it, centerX, y, t); y += 18 * d }
+        note?.let { t.color = D.WARN; cv.drawText(it, centerX, y, t); y += 18 * d }
         hint?.let {
-            t.color = C.FAINT; t.textSize = 11.5f * d
+            t.color = D.FAINT; t.textSize = 11.5f * d
             val hx = (f.cx + f.hx * 114 * d).coerceIn(t.measureText(it) / 2 + 12 * d, width - t.measureText(it) / 2 - 12 * d)
             cv.drawText(it, hx, y + 6 * d, t)
         }
@@ -205,7 +205,7 @@ class PickerView(c: Context, private val frame: CornerFrame, val items: List<Pic
         p.style = Paint.Style.FILL
         when {
             it.cancel -> {
-                p.style = Paint.Style.STROKE; p.strokeWidth = 1.5f * d; p.color = C.TEXT; p.alpha = (a * 0.7f).toInt()
+                p.style = Paint.Style.STROKE; p.strokeWidth = 1.5f * d; p.color = D.TEXT; p.alpha = (a * 0.7f).toInt()
                 cv.drawCircle(x, y, r - 1 * d, p)
                 val k = r * 0.32f
                 p.strokeWidth = 2 * d; p.alpha = a
@@ -219,10 +219,10 @@ class PickerView(c: Context, private val frame: CornerFrame, val items: List<Pic
             }
             it.toolIcon != 0 -> {
                 p.color = 0xFF1E1E23.toInt(); p.alpha = a; cv.drawCircle(x, y, r, p)
-                p.style = Paint.Style.STROKE; p.strokeWidth = 1 * d; p.color = C.LINE_STRONG; p.alpha = a
+                p.style = Paint.Style.STROKE; p.strokeWidth = 1 * d; p.color = D.LINE_STRONG; p.alpha = a
                 cv.drawCircle(x, y, r, p); p.style = Paint.Style.FILL
                 val dr = tinted.getOrPut(it.toolIcon) {
-                    context.getDrawable(it.toolIcon)?.mutate()?.apply { setTint(C.TEXT) }
+                    context.getDrawable(it.toolIcon)?.mutate()?.apply { setTint(D.TEXT) }
                 }
                 val s = r * 0.52f
                 dr?.setBounds((x - s).toInt(), (y - s).toInt(), (x + s).toInt(), (y + s).toInt())
@@ -237,8 +237,8 @@ class PickerView(c: Context, private val frame: CornerFrame, val items: List<Pic
         }
         if (it.badge > 0) {
             val bx = x + r * 0.78f; val by = y - r * 0.78f
-            p.color = C.TEXT; p.alpha = a; cv.drawCircle(bx, by, 9 * d, p)
-            t.textAlign = Paint.Align.CENTER; t.typeface = F.semibold; t.textSize = 11 * d; t.color = C.INK; t.alpha = a
+            p.color = D.TEXT; p.alpha = a; cv.drawCircle(bx, by, 9 * d, p)
+            t.textAlign = Paint.Align.CENTER; t.typeface = F.semibold; t.textSize = 11 * d; t.color = D.INK; t.alpha = a
             cv.drawText(if (it.badge > 9) "9+" else it.badge.toString(), bx, by + 4 * d, t)
         }
     }
@@ -266,7 +266,7 @@ class PickerView(c: Context, private val frame: CornerFrame, val items: List<Pic
         }
         // the one in the ring
         drawItem(cv, items[sel], ringX, ringY, 24 * d, 1f)
-        p.style = Paint.Style.STROKE; p.strokeWidth = 2 * d; p.color = C.TEXT; p.alpha = 255
+        p.style = Paint.Style.STROKE; p.strokeWidth = 2 * d; p.color = D.TEXT; p.alpha = 255
         cv.drawCircle(ringX, ringY, 32 * d, p); p.style = Paint.Style.FILL
 
         // the large preview just inside the corner
@@ -278,13 +278,13 @@ class PickerView(c: Context, private val frame: CornerFrame, val items: List<Pic
         t.textAlign = Paint.Align.CENTER; t.alpha = 255
         var ty = py + pr + 22 * d
         if (it.cancel) {
-            t.typeface = F.medium; t.textSize = 11 * d; t.letterSpacing = 0.24f; t.color = C.DIM
+            t.typeface = F.medium; t.textSize = 11 * d; t.letterSpacing = 0.24f; t.color = D.DIM
             cv.drawText(hint.uppercase(L.locale()), px, ty, t); t.letterSpacing = 0f
         } else {
-            t.typeface = F.semibold; t.textSize = 14 * d; t.color = C.TEXT
+            t.typeface = F.semibold; t.textSize = 14 * d; t.color = D.TEXT
             cv.drawText(fit(it.label, 14 * d, 200 * d), px, ty, t)
             it.sub?.let { s ->
-                t.typeface = F.body; t.textSize = 12 * d; t.color = C.DIM
+                t.typeface = F.body; t.textSize = 12 * d; t.color = D.DIM
                 for (line in s.split('\n').take(2)) { ty += 18 * d; cv.drawText(fit(line, 12 * d, 210 * d), px, ty, t) }
             }
         }
@@ -307,7 +307,7 @@ class PickerView(c: Context, private val frame: CornerFrame, val items: List<Pic
 /** The thin line where a corner starts (also the touch area). */
 @SuppressLint("ViewConstructor")
 class ZoneLine(c: Context, val left: Boolean) : View(c) {
-    var color = C.ACCENT
+    var color = D.ACCENT
     var show = true
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
     init {

@@ -287,7 +287,7 @@ class EditActivity : Page() {
             val mini = MiniAnimView(this, a, g.color)
             minis.add(mini)
             card.addView(mini, FrameLayout.LayoutParams(MATCH, MATCH))
-            card.addView(ui.text(tr(a), 12f, C.DIM, F.medium).apply {
+            card.addView(ui.text(tr(a), 12f, D.DIM, F.medium).apply {
                 gravity = android.view.Gravity.CENTER_HORIZONTAL or android.view.Gravity.BOTTOM
                 setPadding(0, 0, 0, dp(8))
             }, FrameLayout.LayoutParams(MATCH, MATCH))
@@ -357,8 +357,9 @@ class EditActivity : Page() {
             val sel = a == g.animation
             card.background = GradientDrawable().apply {
                 cornerRadius = dpf(14f)
-                setColor(C.SURFACE)
-                setStroke(dp(if (sel) 2 else 1), if (sel) C.TEXT else C.LINE)
+                // a small dark screen, so the glow reads as light in either appearance
+                setColor(D.SURFACE)
+                setStroke(dp(if (sel) 2 else 1), if (sel) C.ACCENT else C.LINE_STRONG)
             }
         }
         animDesc.text = tr(Anims.DESC[g.animation] ?: "")

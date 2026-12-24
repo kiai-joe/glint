@@ -64,6 +64,7 @@ no ads, and no analytics. Notification data stays on the device.
   thing on a tap and another on a hold (toggle back to the last level, flashlight, copy the newest
   verification code, and more). Corners are never shown while the phone is locked, can rest in
   landscape or in chosen apps, and can be calibrated when the phone's Back gesture takes the swipe.
+- **Light and dark appearance** — follow the phone's theme or pick light or dark in Settings.
 - **English and Kiswahili** — follows the phone language or can be set manually.
 - **Screen-reader friendly** — glows, bubbles, peek-panel rows and stack cards, toggles, sliders,
   corner strips, and history rows carry labels, states, and actions for TalkBack.

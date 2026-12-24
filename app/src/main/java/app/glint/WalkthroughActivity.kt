@@ -269,7 +269,7 @@ class WalkthroughActivity : Page() {
 
         val card = ui.vbox().apply {
             background = GradientDrawable().apply {
-                cornerRadius = dpf(20f); setColor(0xF51A1A1F.toInt())
+                cornerRadius = dpf(20f); setColor((C.SURFACE and 0x00FFFFFF) or 0xF5000000.toInt())
                 setStroke(dp(1), 0x6622D3C5)
             }
             setPadding(dp(14), dp(12), dp(14), dp(12))
@@ -282,7 +282,7 @@ class WalkthroughActivity : Page() {
         }, lin(dp(2), MATCH, end = dp(8)))
         val lines = ui.vbox()
         for ((k, t) in listOf(tr("Are you coming tonight?"), tr("Bring the speaker 🎶")).withIndex())
-            lines.addView(ui.text(t, 12.5f, if (k == 1) 0xFFE2E2E8.toInt() else 0xFFB4B4BC.toInt()).apply {
+            lines.addView(ui.text(t, 12.5f, if (k == 1) C.TEXT else C.DIM).apply {
                 maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(0, if (k == 0) 0 else dp(3), 0, 0)
             })
         thread.addView(lines, lin(0, WRAP, 1f))

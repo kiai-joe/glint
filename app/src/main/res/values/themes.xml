@@ -17,6 +17,22 @@
 
     <style name="Theme.Glint" parent="Theme.Glint.Base" />
 
+    <!-- Light appearance (Display & accessibility → Appearance), picked in code before the screen is built -->
+    <style name="Theme.Glint.Light" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/glint_bg_light</item>
+        <item name="android:colorBackground">@color/glint_bg_light</item>
+        <item name="android:colorAccent">@color/glint_text_light</item>
+        <item name="android:colorPrimary">@color/glint_bg_light</item>
+        <item name="android:colorPrimaryDark">@color/glint_bg_light</item>
+        <item name="android:textColorPrimary">@color/glint_text_light</item>
+        <item name="android:textColorSecondary">@color/glint_dim_light</item>
+        <item name="android:textColorHint">@color/glint_dim_light</item>
+        <item name="android:textCursorDrawable">@null</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+
     <style name="Theme.Glint.Lock" parent="Theme.Glint">
         <item name="android:windowBackground">@android:color/black</item>
         <item name="android:windowAnimationStyle">@null</item>

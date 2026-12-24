@@ -76,7 +76,7 @@ object PeekPanel {
             addView(ui.dim(timeAgo(stacked.first().at), 11.5f).apply { setPadding(c.dp(10), 0, 0, 0) })
         }
         val card = ui.vbox().apply {
-            background = GradientDrawable().apply { cornerRadius = c.dpf(18f); setColor(0xFF1B1B20.toInt()) }
+            background = GradientDrawable().apply { cornerRadius = c.dpf(18f); setColor(C.SURFACE_HI) }
             setPadding(c.dp(14), c.dp(12), c.dp(14), c.dp(12))
             minimumHeight = c.dp(48)
             gravity = android.view.Gravity.CENTER_VERTICAL
@@ -101,7 +101,7 @@ object PeekPanel {
         val card = ui.vbox().apply {
             background = GradientDrawable().apply {
                 cornerRadius = c.dpf(28f)
-                setColor(0xF516161A.toInt())
+                setColor((C.SURFACE and 0x00FFFFFF) or 0xF5000000.toInt())
                 setStroke(c.dp(1), (0x66000000 or (g.color and 0x00FFFFFF)))
             }
             setPadding(c.dp(18), c.dp(16), c.dp(18), c.dp(14))
@@ -259,7 +259,7 @@ object PeekPanel {
                 line.append("  ")
             }
             line.append(m.text)
-            col.addView(ui.text(line, 13.5f, if (newest) 0xFFE2E2E8.toInt() else 0xFFB4B4BC.toInt()).apply {
+            col.addView(ui.text(line, 13.5f, if (newest) C.TEXT else C.DIM).apply {
                 maxLines = if (newest) 4 else 2; ellipsize = TextUtils.TruncateAt.END
                 setPadding(0, if (col.childCount == 0) 0 else c.dp(5), 0, 0)
                 // hold a message to copy its text
@@ -384,7 +384,7 @@ object PeekPanel {
 
         val bar = ui.hbox().apply {
             visibility = View.GONE
-            background = GradientDrawable().apply { cornerRadius = c.dpf(26f); setColor(0xFF2A2A31.toInt()) }
+            background = GradientDrawable().apply { cornerRadius = c.dpf(26f); setColor(C.SURFACE_HI) }
             // the send button sits 6dp in from every side of the box, never against its rounded end
             setPadding(c.dp(16), c.dp(6), c.dp(6), c.dp(6))
             gravity = android.view.Gravity.CENTER_VERTICAL
@@ -485,7 +485,7 @@ object PeekPanel {
     @SuppressLint("ClickableViewAccessibility")
     private fun row(c: Context, ui: Ui, g: Glow, r: NotifBuffer.Row, host: Host): View {
         val box = ui.vbox().apply {
-            background = GradientDrawable().apply { cornerRadius = c.dpf(18f); setColor(0xFF202026.toInt()) }
+            background = GradientDrawable().apply { cornerRadius = c.dpf(18f); setColor(C.SURFACE_HI) }
             setPadding(c.dp(14), c.dp(12), c.dp(14), c.dp(12))
         }
         val top = ui.hbox()
@@ -516,7 +516,7 @@ object PeekPanel {
                 line.append("  ")
             }
             line.append(r.text)
-            box.addView(ui.text(ui.user(line), 13.5f, 0xFFC4C4CB.toInt()).apply {
+            box.addView(ui.text(ui.user(line), 13.5f, C.DIM).apply {
                 maxLines = 4; ellipsize = TextUtils.TruncateAt.END; setPadding(0, c.dp(3), 0, 0)
             })
         }
@@ -524,7 +524,7 @@ object PeekPanel {
             box.addView(android.widget.ImageView(c).apply {
                 setImageBitmap(bmp)
                 scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
-                background = GradientDrawable().apply { cornerRadius = c.dpf(14f); setColor(0xFF2A2A31.toInt()) }
+                background = GradientDrawable().apply { cornerRadius = c.dpf(14f); setColor(C.SURFACE_HI) }
                 clipToOutline = true
                 contentDescription = tr("Photo")
                 setOnClickListener { host.open(r) }

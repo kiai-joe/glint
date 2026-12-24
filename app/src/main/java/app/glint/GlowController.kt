@@ -150,10 +150,14 @@ object GlowController {
         ctx = c.applicationContext
         LogBuffer.debug = (ctx.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
         F.init(ctx)
+        Prefs.init(ctx)
+        Theme.apply(ctx)
         baseWm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         ctx.registerComponentCallbacks(object : ComponentCallbacks2 {
             // rotation, folding and unfolding all arrive here: re-fit every glow to the new screen
             override fun onConfigurationChanged(newConfig: Configuration) {
+                // the phone's dark theme may have changed: panels opened from now on follow it
+                Theme.apply(ctx)
                 lastRotation = rotation()
                 scheduleRebuild()
             }
@@ -1041,7 +1045,7 @@ object GlowController {
         val pill = ui.hbox().apply {
             setPadding(ctx.dp(14), ctx.dp(9), ctx.dp(16), ctx.dp(9))
             background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = ctx.dpf(20f); setColor(0xF51E1E23.toInt()); setStroke(ctx.dp(1), C.LINE_STRONG)
+                cornerRadius = ctx.dpf(20f); setColor((C.SURFACE_HI and 0x00FFFFFF) or 0xF5000000.toInt()); setStroke(ctx.dp(1), C.LINE_STRONG)
             }
             addView(ui.lucide(R.drawable.lc_undo_2, 15, C.TEXT).apply {
                 (layoutParams as android.widget.LinearLayout.LayoutParams).marginEnd = ctx.dp(8)

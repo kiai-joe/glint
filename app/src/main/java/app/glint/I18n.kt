@@ -879,5 +879,21 @@ private val SW: Map<String, String> = mapOf(
     "%1\$s glowing, %2\$d new" to "%1\$s inawaka, %2\$d mpya",
     "%s glowing" to "%s inawaka",
     "Opening it when a message arrives" to "Kuufungua ujumbe unapofika",
-    "Glint" to "Glint"
+    "Glint" to "Glint",
+// ---- appearance
+    "Appearance" to "Mwonekano wa programu",
+    "Theme" to "Mandhari",
+    "Device" to "Kifaa",
+    "Dark" to "Giza",
+    "Glint is always light." to "Glint huwa na mwanga kila wakati.",
+    "Glint is always dark." to "Glint huwa na giza kila wakati.",
+    "Glint follows your phone's dark theme setting." to "Glint hufuata mpangilio wa mandhari ya giza wa simu yako.",
+    "Glows, corner rulers and the lock screen stay dark either way, so they read as light at the edge." to "Miale, rula za pembe na skrini iliyofungwa hubaki na giza kwa vyovyote vile, ili zionekane kama mwanga ukingoni.",
+    "light" to "mwanga",
+    "dark" to "giza",
+    "theme follows the phone" to "mandhari hufuata simu",
+    "This backup has no glows" to "Nakala hii haina miale",
+    "Restoring it brings back its settings and removes your %d glow." to "Kuirejesha kunarudisha mipangilio yake na kuondoa mwanga wako %d.",
+    "Restoring it brings back its settings and removes your %d glows." to "Kuirejesha kunarudisha mipangilio yake na kuondoa miale yako %d.",
+    "Restore anyway" to "Rejesha hata hivyo"
 )

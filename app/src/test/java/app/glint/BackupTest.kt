@@ -79,6 +79,8 @@ class BackupTest {
         val g = glow("com.a", listOf("com.a"))
         assertNull(Backup.parse(backup(g, settings = """{"wake_bri":0}""")))
         assertNull(Backup.parse(backup(g, settings = """{"language":"fr"}""")))
+        assertNull(Backup.parse(backup(g, settings = """{"theme":"sepia"}""")))
+        assertNotNull(Backup.parse(backup(g, settings = """{"theme":"light"}""")))
         assertNull(Backup.parse(backup(g, settings = """{"wake":"yes"}""")))
         assertNull(Backup.parse(backup(g, settings = """{"quiet_apps":[" "]}""")))
         assertNull(Backup.parse(backup(g, settings = """{"quiet_start":1440}""")))
@@ -106,6 +108,7 @@ class BackupTest {
                 "s" -> when (k) {
                     "corners" -> corners
                     "language" -> "sw"
+                    "theme" -> Theme.DARK
                     "reply_templates" -> "On my way\nLater"
                     else -> "value"
                 }

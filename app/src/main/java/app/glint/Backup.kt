@@ -35,7 +35,7 @@ object Backup {
         "reduce_motion" to "b", "high_contrast" to "b", "wide_touch" to "b", "announce" to "b",
         "wake_bri" to "i", "stay_on" to "i", "quiet_start" to "i", "quiet_end" to "i",
         "haptic_level" to "i",
-        "language" to "s", "reply_templates" to "s",
+        "language" to "s", "reply_templates" to "s", "theme" to "s",
         "quiet_apps" to "set",
         // corners
         "corners" to "s", "corners_on" to "b", "corners_paused" to "b", "corner_hints" to "b", "hint_color" to "i",
@@ -202,6 +202,7 @@ object Backup {
                     "s" -> {
                         val textValue = v as? String ?: return null
                         if (k == "language" && textValue !in setOf(L.SYSTEM, L.EN, L.SW)) return null
+                        if (k == "theme" && textValue !in setOf(Theme.SYSTEM, Theme.LIGHT, Theme.DARK)) return null
                         if (k == "reply_templates" && textValue.lines().count { it.isNotBlank() } > 5) return null
                         if (k == "corners" && Corners.parse(textValue) == null) return null
                         textValue

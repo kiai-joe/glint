@@ -139,7 +139,7 @@ class SetupActivity : Page() {
     private fun fakeSwitch(): View {
         val row = ui.hbox().apply {
             setPadding(dp(16), dp(14), dp(16), dp(14))
-            background = GradientDrawable().apply { cornerRadius = dpf(18f); setColor(0xFFF2F1EE.toInt()) }
+            background = GradientDrawable().apply { cornerRadius = dpf(18f); setColor(0xFFF2F1EE.toInt()); setStroke(dp(1), C.LINE_STRONG) }
             contentDescription = tr("Example: the Glint switch in Android's notification access list, turned on")
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         }

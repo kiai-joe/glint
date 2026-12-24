@@ -247,9 +247,9 @@ class LockActivity : Activity() {
 /** Clock + glows on black, nudged a few pixels now and then to spare OLED panels. */
 @SuppressLint("ViewConstructor")
 class LockView(private val act: LockActivity) : View(act) {
-    private val timeP = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = F.light; color = C.TEXT }
-    private val dateP = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = F.body; color = C.DIM }
-    private val hintP = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = F.body; color = C.FAINT }
+    private val timeP = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = F.light; color = D.TEXT }
+    private val dateP = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = F.body; color = D.DIM }
+    private val hintP = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = F.body; color = D.FAINT }
     private var sx = 0f
     private var sy = 0f
     private var lastShift = 0L

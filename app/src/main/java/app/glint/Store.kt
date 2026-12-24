@@ -141,6 +141,10 @@ object Prefs {
     /** Keep an on-device log of what arrived. Off until the user turns it on. */
     var historyOn: Boolean get() = b("history_on", false); set(v) = pb("history_on", v)
     // display & accessibility
+    /** Appearance: [Theme.SYSTEM], [Theme.LIGHT] or [Theme.DARK]. */
+    var theme: String
+        get() = sp.getString("theme", Theme.SYSTEM)?.takeIf { it in setOf(Theme.SYSTEM, Theme.LIGHT, Theme.DARK) } ?: Theme.SYSTEM
+        set(v) = sp.edit().putString("theme", v).apply()
     var reduceMotion: Boolean get() = b("reduce_motion", false); set(v) = pb("reduce_motion", v)
     var highContrast: Boolean get() = b("high_contrast", false); set(v) = pb("high_contrast", v)
     var wideTouch: Boolean get() = b("wide_touch", false); set(v) = pb("wide_touch", v)
@@ -171,7 +175,7 @@ object Prefs {
         "quiet_apps", "quiet_hours", "quiet_start", "quiet_end",
         "priority_only", "double_tap", "night_dim", "history_on",
         "reduce_motion", "high_contrast", "wide_touch", "announce", "haptic_level",
-        "paused", "reply_templates"
+        "paused", "reply_templates", "theme"
     )
 
     internal fun raw(): SharedPreferences = sp

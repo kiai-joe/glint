@@ -537,7 +537,7 @@ object CornerController {
                 typeface = F.medium
                 setPadding(ctx.dp(16), ctx.dp(10), ctx.dp(16), ctx.dp(10))
                 background = GradientDrawable().apply {
-                    cornerRadius = ctx.dpf(22f); setColor(0xF216161A.toInt()); setStroke(ctx.dp(1), C.LINE_STRONG)
+                    cornerRadius = ctx.dpf(22f); setColor((C.SURFACE and 0x00FFFFFF) or 0xF2000000.toInt()); setStroke(ctx.dp(1), C.LINE_STRONG)
                 }
                 elevation = ctx.dpf(8f)
             }

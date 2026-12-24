@@ -32,7 +32,7 @@ class AnimPickerActivity : Page() {
                 minimumHeight = dp(72)
             }
             val strip = FrameLayout(this).apply {
-                background = GradientDrawable().apply { cornerRadius = dpf(12f); setColor(C.BG) }
+                background = GradientDrawable().apply { cornerRadius = dpf(12f); setColor(D.BG) }
                 clipToOutline = true
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                 addView(MiniAnimView(this@AnimPickerActivity, a, g.color), FrameLayout.LayoutParams(MATCH, MATCH))

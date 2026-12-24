@@ -61,12 +61,12 @@ class CornerPhoneView(c: Context) : View(c) {
         r.set(2 * d, 2 * d, width - 2 * d, height - 2 * d)
         p.style = Paint.Style.FILL; p.shader = body
         cv.drawRoundRect(r, 18 * d, 18 * d, p)
-        p.shader = null; p.style = Paint.Style.STROKE; p.strokeWidth = 1.5f * d; p.color = C.LINE_STRONG
+        p.shader = null; p.style = Paint.Style.STROKE; p.strokeWidth = 1.5f * d; p.color = D.LINE_STRONG
         cv.drawRoundRect(r, 18 * d, 18 * d, p)
         p.style = Paint.Style.FILL; p.strokeCap = Paint.Cap.ROUND; p.strokeWidth = 3 * d
         for (id in Corners.IDS) {
             val c = Corners.get(id)
-            p.color = if (id in lit) C.ACCENT else C.FAINT
+            p.color = if (id in lit) D.ACCENT else D.FAINT
             val x = if (Corners.isLeft(id)) r.left else r.right
             val len = (c.length * r.height()).coerceAtLeast(14 * d)
             val y0 = if (Corners.isTop(id)) r.top + c.offset * r.height() + 6 * d else r.bottom - c.offset * r.height() - 6 * d - len

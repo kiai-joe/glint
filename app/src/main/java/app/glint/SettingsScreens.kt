@@ -192,6 +192,7 @@ class SettingsTab(private val a: Page) {
         set("history", tr(if (Prefs.historyOn) "On · kept on this phone only" else "Off · nothing is kept"))
         set("backup", tr("Save or bring back your setup"))
         val acc = ArrayList<String>()
+        acc.add(when (Prefs.theme) { Theme.LIGHT -> tr("light"); Theme.DARK -> tr("dark"); else -> tr("theme follows the phone") })
         if (Prefs.reduceMotion) acc.add(tr("steady glows"))
         if (Prefs.highContrast) acc.add(tr("higher contrast"))
         if (Prefs.wideTouch) acc.add(tr("easier to tap"))
@@ -439,6 +440,26 @@ class SettingsActivity : Page() {
     }
 
     private fun access(root: LinearLayout) {
+        root.addView(ui.section("Appearance"))
+        val ap = ui.card()
+        val modes = listOf(Theme.SYSTEM, Theme.LIGHT, Theme.DARK)
+        ap.add(choiceItem(R.drawable.lc_sun, "Theme",
+            // "Light" alone already means a gentle vibration in Swahili, so the theme names are given whole
+            if (L.sw) listOf("Kifaa", "Mwanga", "Giza") else listOf("Device", "Light", "Dark"), modes.indexOf(Prefs.theme), { i ->
+            when (i) {
+                1 -> "Glint is always light."
+                2 -> "Glint is always dark."
+                else -> "Glint follows your phone's dark theme setting."
+            }
+        }) { i ->
+            Prefs.theme = modes[i]
+            // rebuild after the tap has finished, so the switch is seen to move first
+            window.decorView.postDelayed({ if (!isFinishing) recreate() }, 160L)
+        })
+        ap.add(ui.dim("Glows, corner rulers and the lock screen stay dark either way, so they read as light at the edge.", 13f)
+            .apply { setPadding(dp(16), 0, dp(16), dp(16)) })
+        root.addView(ap)
+
         root.addView(ui.section("Text"))
         val t = ui.card()
         val scale = resources.configuration.fontScale
@@ -642,18 +663,38 @@ class SettingsActivity : Page() {
                     if (isFinishing || isDestroyed) return@read
                     // nothing is touched unless the whole file checked out
                     if (parsed == null) { toast(tr("That file isn't a Glint backup, or it's damaged. Nothing was changed.")); return@read }
-                    val before = Store.all().map { it.id }
-                    val r = Backup.apply(parsed)
-                    GlowController.syncAll(before)
-                    GlowController.refreshPower()
-                    GlowController.refit()
-                    GlowController.lockChanged()
-                    EdgeListener.rescan()
-                    toast(if (r.missingApps > 0) trf("Restored %1\$d glows. %2\$d of their apps aren't on this phone yet.", r.glows, r.missingApps)
-                          else trf("Restored %d glows", r.glows))
+                    // a backup with no glows (settings only) would remove every glow here: ask first
+                    val have = Store.all().size
+                    if (parsed.glows.isEmpty() && have > 0) {
+                        android.app.AlertDialog.Builder(this)
+                            .setTitle(tr("This backup has no glows"))
+                            .setMessage(trf(if (have == 1) "Restoring it brings back its settings and removes your %d glow." else "Restoring it brings back its settings and removes your %d glows.", have))
+                            .setPositiveButton(tr("Restore anyway")) { _, _ -> restore(parsed) }
+                            .setNegativeButton(tr("Cancel"), null)
+                            .show()
+                    } else restore(parsed)
                 }
             }
         }
+    }
+
+    /** Applies a checked backup, then brings glows, corners and this page up to date with it. */
+    private fun restore(parsed: Backup.Parsed) {
+        val before = Store.all().map { it.id }
+        val r = Backup.apply(parsed)
+        // the backup may change appearance, contrast or language: the palette first, so every glow,
+        // panel and corner built from here on uses it
+        Theme.apply(this)
+        GlowController.syncAll(before)
+        GlowController.refreshPower()
+        GlowController.refit()
+        GlowController.lockChanged()
+        CornerController.rebuild()
+        EdgeListener.rescan()
+        toast(if (r.missingApps > 0) trf("Restored %1\$d glows. %2\$d of their apps aren't on this phone yet.", r.glows, r.missingApps)
+              else trf("Restored %d glows", r.glows))
+        // redraw this page in the restored look and language
+        window.decorView.postDelayed({ if (!isFinishing) recreate() }, 300L)
     }
 
     /** A small "working on it" box that can't be dismissed by accident. */

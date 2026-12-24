@@ -4,5 +4,8 @@
     <color name="glint_bg">#0B0B0E</color>
     <color name="glint_text">#EFEDE6</color>
     <color name="glint_dim">#8C8C93</color>
+    <color name="glint_bg_light">#F6F5F1</color>
+    <color name="glint_text_light">#17171A</color>
+    <color name="glint_dim_light">#66656B</color>
     <color name="ic_launcher_background">#0B0B0E</color>
 </resources>
