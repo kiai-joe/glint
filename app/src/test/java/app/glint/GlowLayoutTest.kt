@@ -99,4 +99,14 @@ class GlowLayoutTest {
             margin = 10, top = 36, bottom = 20)
         assertEquals(36, bottom.y)
     }
+
+    @Test
+    fun touchAreaFollowsTheBloomWithSensibleBounds() {
+        assertEquals(37.6f, glowTouchWidthDp(5f, 22f, wide = false), 0.05f)
+        assertEquals(52.0f, glowTouchWidthDp(5f, 22f, wide = true), 0.05f)
+        assertEquals(28f, glowTouchWidthDp(2f, 0f, wide = false), 0.001f)
+        assertEquals(44f, glowTouchWidthDp(2f, 0f, wide = true), 0.001f)
+        assertEquals(40f, glowTouchWidthDp(16f, 40f, wide = false), 0.001f)
+        assertEquals(56f, glowTouchWidthDp(16f, 40f, wide = true), 0.001f)
+    }
 }

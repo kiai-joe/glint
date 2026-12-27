@@ -647,8 +647,9 @@ object GlowController {
         s.edge = edge; s.start = start; s.len = len
         val thick = ctx.dpf(g.thickness.toFloat())
         val pad = ctx.dpf(g.bloom.toFloat()) * 2.4f + thick
-        // "Easier to tap glows" widens the touch area; the light itself stays the same
-        val tw = maxOf(thick, ctx.dpf(if (Prefs.wideTouch) 36f else 22f))
+        // The hit area follows the brighter part of the bloom instead of just the thin lit bar,
+        // so tapping what you can see works. "Easier to tap glows" widens it further.
+        val tw = ctx.dpf(glowTouchWidthDp(g.thickness.toFloat(), g.bloom.toFloat(), Prefs.wideTouch))
         s.view.pad = pad
         s.view.stripLen = len
         s.view.edge = edge
@@ -723,15 +724,21 @@ object GlowController {
                 MotionEvent.ACTION_DOWN -> {
                     x0 = ev.rawX; y0 = ev.rawY; mode = 0; startAt = s.start
                     main.removeCallbacks(tapOpen)
-                    main.postDelayed(hold, 380)
+                    main.postDelayed(hold, android.view.ViewConfiguration.getLongPressTimeout().toLong())
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = ev.rawX - x0; val dy = ev.rawY - y0
                     val inward = if (vertical) dx * (if (s.edge == 0) 1 else -1) else dy * (if (s.edge == 2) 1 else -1)
                     val along = if (vertical) dy else dx
                     if (mode == 0) {
-                        if (inward > ctx.dpf(14f) && inward > abs(along)) { main.removeCallbacks(hold); mode = 3 }
-                        else if (hypot(dx, dy) > ctx.dpf(12f)) { main.removeCallbacks(hold); mode = 5 }
+                        val moved = hypot(dx, dy)
+                        if (moved <= ctx.dpf(18f)) {
+                            // small finger roll still counts as a tap; wait for more movement
+                        } else if (inward > ctx.dpf(28f) && inward > abs(along)) {
+                            main.removeCallbacks(hold); mode = 3
+                        } else {
+                            main.removeCallbacks(hold); mode = 5
+                        }
                     }
                     if (mode == 2) {
                         place(s, s.edge, (startAt + along).coerceIn(0f, primary - s.len), s.len, w, h)
@@ -751,7 +758,9 @@ object GlowController {
                         } else {
                             lastTapAt = now
                             if (Prefs.tapToOpen) {
-                                // with the gesture on, a moment's pause separates one tap from two
+                                // acknowledge the tap right away; with double-tap clearing on, the panel
+                                // itself waits a moment so a second tap can still clear instead
+                                Haptics.click(touch.context)
                                 main.removeCallbacks(tapOpen)
                                 if (Prefs.doubleTap) main.postDelayed(tapOpen, DOUBLE_TAP_MS) else tapOpen.run()
                             }

@@ -9,6 +9,19 @@ data class GlowSegSpec(
     val length: Float
 )
 
+
+/**
+ * Width of a glow's tap area, perpendicular to the edge, in dp.
+ * The visible bloom reaches well beyond the lit bar; the touch target follows the brighter part
+ * of that bloom, with a comfortable minimum and a cap so it does not swallow too much of the screen.
+ * "Easier to tap glows" widens it further.
+ */
+fun glowTouchWidthDp(thickDp: Float, bloomDp: Float, wide: Boolean): Float {
+    val reach = maxOf(bloomDp * 2.4f + thickDp, thickDp * 2f)
+    return if (wide) maxOf(thickDp, 44f, minOf(reach * 0.9f, 56f))
+    else maxOf(thickDp, 28f, minOf(reach * 0.65f, 40f))
+}
+
 /** Where the peek panel is placed on screen, in pixels. */
 data class PanelPlacement(val x: Int, val y: Int)
 
