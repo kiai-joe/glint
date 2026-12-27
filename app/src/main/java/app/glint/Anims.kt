@@ -196,9 +196,9 @@ object GlowPainter {
         cv: Canvas, edge: Int, edgeLine: Float, start: Float, len: Float,
         thick: Float, bloom: Float, color: Int, anim: String, t: Float,
         boost: Float = 1f, @Suppress("UNUSED_PARAMETER") segs: Int = 0, age: Float = 99f,
-        slot: Slot? = null
+        slot: Slot? = null, pulse: Float = 0f
     ) {
-        val base = Anims.raw(anim, t) * boost
+        val base = Anims.raw(anim, t) * boost + pulse * 0.5f
         val flashing = age < 0.9f
         if ((base <= 0.02f && !flashing) || len <= 1f) return
         val vertical = edge < 2
@@ -213,7 +213,11 @@ object GlowPainter {
             val env = ((Anims.per(anim, t, f) * base + flash) * Anims.endFade(f)).coerceIn(0f, 1f)
             peak = maxOf(peak, env)
             val c0 = Anims.colorAt(anim, color, t, f)
-            val c = if (flash > 0.01f) lerp(c0, Color.WHITE, min(0.6f, flash * 0.6f)) else c0
+            val c = when {
+                flash > 0.01f -> lerp(c0, Color.WHITE, min(0.6f, flash * 0.6f))
+                pulse > 0.01f -> lerp(c0, Color.WHITE, min(0.35f, pulse * 0.3f))
+                else -> c0
+            }
             cols[i] = Color.argb((255 * env).toInt(), Color.red(c), Color.green(c), Color.blue(c))
             hazeCols[i] = Color.argb((235 * env).toInt(), Color.red(c), Color.green(c), Color.blue(c))
             val w = lerp(c, Color.WHITE, 0.55f + 0.35f * env)
@@ -221,7 +225,7 @@ object GlowPainter {
         }
         if (peak <= 0.02f) return
         // the haze reaches further when the light is brighter, like a real glow
-        val reachNow = reach * (0.7f + 0.3f * peak)
+        val reachNow = reach * (0.7f + 0.3f * peak) * (1f + 0.18f * pulse)
         val inEnd = edgeLine + inward * reachNow
 
         val a0x = if (vertical) edgeLine else start

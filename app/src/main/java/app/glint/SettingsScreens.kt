@@ -143,6 +143,7 @@ class SettingsTab(private val a: Page) {
             a.startActivity(Intent(a, PermissionsActivity::class.java))
         })
         row(s, "backup", R.drawable.lc_download, "Backup & restore") { page("backup") }
+        row(s, "diagnostics", R.drawable.lc_info, "Diagnostic log") { page("diagnostics") }
         row(s, "access", R.drawable.lc_accessibility, "Display & accessibility") { page("access") }
         row(s, "language", R.drawable.lc_languages, "Language") { SettingsActions.chooseLanguage(a) }
         row(s, "tour", R.drawable.lc_sparkles, "Walkthrough") {
@@ -191,6 +192,7 @@ class SettingsTab(private val a: Page) {
         set("templates", SettingsActions.templatesSummary().ifEmpty { tr("None") })
         set("history", tr(if (Prefs.historyOn) "On · kept on this phone only" else "Off · nothing is kept"))
         set("backup", tr("Save or bring back your setup"))
+        set("diagnostics", tr("Recent app events, saved to a file"))
         val acc = ArrayList<String>()
         acc.add(when (Prefs.theme) { Theme.LIGHT -> tr("light"); Theme.DARK -> tr("dark"); else -> tr("theme follows the phone") })
         if (Prefs.reduceMotion) acc.add(tr("steady glows"))
@@ -243,7 +245,7 @@ object SettingsActions {
         val wrap = android.widget.FrameLayout(a).apply { setPadding(pad, pad / 2, pad, 0) }
         wrap.addView(input, android.widget.FrameLayout.LayoutParams(
             android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.WRAP_CONTENT))
-        android.app.AlertDialog.Builder(a)
+        Dialogs.builder(a)
             .setTitle(tr("Reply templates"))
             .setMessage(tr("One reply per line, up to five. They appear above the reply box."))
             .setView(wrap)
@@ -259,7 +261,7 @@ object SettingsActions {
     fun chooseLanguage(a: Activity) {
         val codes = arrayOf(L.SYSTEM, L.EN, L.SW)
         val names = arrayOf(tr("System"), "English", "Kiswahili")
-        android.app.AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        Dialogs.builder(a)
             .setTitle(tr("Language"))
             .setSingleChoiceItems(names, codes.indexOf(Prefs.language).coerceAtLeast(0)) { d, which ->
                 Prefs.language = codes[which]
@@ -268,6 +270,13 @@ object SettingsActions {
             }
             .setNegativeButton(tr("Cancel"), null)
             .show()
+    }
+
+    /** Saves a local diagnostic report through Android's document picker. */
+    fun exportDiagnostics(a: Activity) {
+        val i = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("text/plain").putExtra(Intent.EXTRA_TITLE, Diagnostics.fileName())
+        runCatching { @Suppress("DEPRECATION") a.startActivityForResult(i, SettingsActivity.REQ_DIAGNOSTICS) }
     }
 
     /** Sends people to wherever Android lets them lift Glint's battery limits. */
@@ -298,6 +307,7 @@ class SettingsActivity : Page() {
             "battery" -> "Battery"
             "history" -> "History"
             "backup" -> "Backup & restore"
+            "diagnostics" -> "Diagnostic log"
             "access" -> "Display & accessibility"
             else -> "Opening & reading"
         }
@@ -308,6 +318,7 @@ class SettingsActivity : Page() {
             "battery" -> battery(root)
             "history" -> history(root)
             "backup" -> backup(root)
+            "diagnostics" -> diagnostics(root)
             "access" -> access(root)
             else -> opening(root)
         }
@@ -337,6 +348,7 @@ class SettingsActivity : Page() {
                 else "A new notification only glows. Open it when you're ready."
             }) { i -> Prefs.openOnArrival = i == 1 })
         root.addView(o)
+        root.addView(ui.para("Tap or swipe a glow to open it, or choose “Open the panel” above to open panels automatically when a message arrives."))
 
         root.addView(ui.section("After you read"))
         val r = ui.card()
@@ -511,7 +523,7 @@ class SettingsActivity : Page() {
 
     private fun pickTime(start: Boolean, done: (String) -> Unit) {
         val value = if (start) Prefs.quietStart else Prefs.quietEnd
-        android.app.TimePickerDialog(this, { _, hour, minute ->
+        Dialogs.timePicker(this, { _, hour, minute ->
             val m = hour * 60 + minute
             if (start) Prefs.quietStart = m else Prefs.quietEnd = m
             done(SettingsActions.timeLabel(this, m))
@@ -628,7 +640,7 @@ class SettingsActivity : Page() {
         })
         bk.add(ui.item(R.drawable.lc_upload, "Restore from a file",
             "Brings back a backup, on this phone or a new one. Replaces your current setup.", ui.chevron()) {
-            android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            Dialogs.builder(this)
                 .setTitle(tr("Restore a backup?"))
                 .setMessage(tr("Your current glows, groups and settings will be replaced by the ones in the file."))
                 .setPositiveButton(tr("Choose file")) { _, _ ->
@@ -640,6 +652,16 @@ class SettingsActivity : Page() {
                 .show()
         })
         root.addView(bk, lin(top = dp(12)))
+    }
+
+    private fun diagnostics(root: LinearLayout) {
+        val c = ui.card()
+        c.add(ui.item(R.drawable.lc_download, "Save diagnostic log",
+            "Recent app events, with no notification text. Nothing is uploaded.", ui.chevron()) {
+            SettingsActions.exportDiagnostics(this)
+        })
+        root.addView(c)
+        root.addView(ui.para("Includes your Glint and Android versions, device model and the last 200 app events. No notification text or account details are included."))
     }
 
     @Deprecated("Deprecated in Java")
@@ -663,18 +685,45 @@ class SettingsActivity : Page() {
                     if (isFinishing || isDestroyed) return@read
                     // nothing is touched unless the whole file checked out
                     if (parsed == null) { toast(tr("That file isn't a Glint backup, or it's damaged. Nothing was changed.")); return@read }
-                    // a backup with no glows (settings only) would remove every glow here: ask first
+                    // confirm again with the file's own date and version, and warn if it would remove glows
                     val have = Store.all().size
-                    if (parsed.glows.isEmpty() && have > 0) {
-                        android.app.AlertDialog.Builder(this)
-                            .setTitle(tr("This backup has no glows"))
-                            .setMessage(trf(if (have == 1) "Restoring it brings back its settings and removes your %d glow." else "Restoring it brings back its settings and removes your %d glows.", have))
-                            .setPositiveButton(tr("Restore anyway")) { _, _ -> restore(parsed) }
-                            .setNegativeButton(tr("Cancel"), null)
-                            .show()
-                    } else restore(parsed)
+                    val noGlows = parsed.glows.isEmpty() && have > 0
+                    val meta = backupMeta(parsed)
+                    val body = buildString {
+                        if (meta != null) append(meta).append("\n\n")
+                        if (noGlows) append(trf(if (have == 1) "Restoring it brings back its settings and removes your %d glow." else "Restoring it brings back its settings and removes your %d glows.", have))
+                        else append(tr("Your current glows, groups and settings will be replaced by the ones in the file."))
+                    }
+                    Dialogs.builder(this)
+                        .setTitle(tr(if (noGlows) "This backup has no glows" else "Restore this backup?"))
+                        .setMessage(body)
+                        .setPositiveButton(tr(if (noGlows) "Restore anyway" else "Restore")) { _, _ -> restore(parsed) }
+                        .setNegativeButton(tr("Cancel"), null)
+                        .show()
                 }
             }
+            REQ_DIAGNOSTICS -> {
+                val wait = busy("Saving diagnostics…")
+                Diagnostics.write(this, uri) { ok ->
+                    wait.dismiss()
+                    toast(tr(if (ok) "Diagnostics saved" else "Couldn't save the diagnostics"))
+                }
+            }
+        }
+    }
+
+    /** Date and app version recorded in a backup, in the phone's date/time style. */
+    private fun backupMeta(parsed: Backup.Parsed): String? {
+        val date = Backup.savedAt(parsed.created)
+        val day = date?.let { android.text.format.DateFormat.getMediumDateFormat(this).format(it) }
+        val time = date?.let { android.text.format.DateFormat.getTimeFormat(this).format(it) }
+        val ver = parsed.appVersion?.takeIf { it.isNotBlank() }
+        return when {
+            day != null && time != null && ver != null ->
+                trf("Saved %1\$s at %2\$s · Glint %3\$s", day, time, ver)
+            day != null && time != null -> trf("Saved %1\$s at %2\$s", day, time)
+            ver != null -> trf("Glint %s", ver)
+            else -> null
         }
     }
 
@@ -702,7 +751,7 @@ class SettingsActivity : Page() {
         val row = ui.hbox().apply { setPadding(dp(24), dp(22), dp(24), dp(22)) }
         row.addView(android.widget.ProgressBar(this).apply { isIndeterminate = true }, lin(dp(28), dp(28), end = dp(16)))
         row.addView(ui.text(tr(msg), 15f, C.TEXT, F.medium))
-        return android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        return Dialogs.builder(this)
             .setView(row).setCancelable(false).show()
     }
 
@@ -712,6 +761,7 @@ class SettingsActivity : Page() {
         private const val EXTRA = "page"
         private const val REQ_BACKUP = 41
         private const val REQ_RESTORE = 42
+        internal const val REQ_DIAGNOSTICS = 43
         fun intent(c: Context, key: String) = Intent(c, SettingsActivity::class.java).putExtra(EXTRA, key)
     }
 }

@@ -851,7 +851,7 @@ private val SW: Map<String, String> = mapOf(
     "Know who it is at a glance." to "Jua ni nani kwa mtazamo mmoja.",
     "Each app gets its own colour, edge and effect, so you know who it is before you look. Put several apps in a group to share one glow." to "Kila programu inapata rangi yake, ukingo na athari, hivyo unajua ni nani kabla ya kuangalia. Weka programu kadhaa kwenye kikundi zishiriki mwanga mmoja.",
     "Swipe in, read, reply." to "Telezesha ndani, soma, jibu.",
-    "Tap a glow or swipe it inward and the messages open beside it. Reply, mark as read or clear them without leaving what you're doing." to "Gusa mwanga au uutelezeshe ndani na ujumbe hufunguka kando yake. Jibu, weka kama umesomwa au ufute bila kuacha unachofanya.",
+    "Tap a glow or swipe it inward and the messages open beside it. Reply, mark as read or clear them without leaving what you're doing. Or have new notifications open their panel straight away when they arrive." to "Gusa mwanga au uutelezeshe ndani na ujumbe hufunguka kando yake. Jibu, weka kama umesomwa au ufute bila kuacha unachofanya. Au uweke arifa mpya zifungue paneli yake mara moja zinapofika.",
     "Corners that do things." to "Pembe zinazofanya kazi.",
     "Short lines on the sides turn into controls: brightness, volume, apps and quick tools. They stay off until you turn them on." to "Mistari mifupi pembeni hugeuka kuwa vidhibiti: mwangaza, sauti, programu na zana za haraka. Hubaki zimezimwa hadi uziwashe.",
     "Every feature is free, with no ads and no accounts. Glint has no internet permission, so your notifications never leave your phone." to "Kila kipengele ni bure, bila matangazo wala akaunti. Glint haina ruhusa ya intaneti, hivyo arifa zako haziondoki kwenye simu yako.",
@@ -895,5 +895,18 @@ private val SW: Map<String, String> = mapOf(
     "This backup has no glows" to "Nakala hii haina miale",
     "Restoring it brings back its settings and removes your %d glow." to "Kuirejesha kunarudisha mipangilio yake na kuondoa mwanga wako %d.",
     "Restoring it brings back its settings and removes your %d glows." to "Kuirejesha kunarudisha mipangilio yake na kuondoa miale yako %d.",
-    "Restore anyway" to "Rejesha hata hivyo"
+    "Restore anyway" to "Rejesha hata hivyo",
+    "Restore" to "Rejesha",
+    "Restore this backup?" to "Urejeshe nakala hii?",
+    "Saved %1\$s at %2\$s · Glint %3\$s" to "Imehifadhiwa %1\$s saa %2\$s · Glint %3\$s",
+    "Saved %1\$s at %2\$s" to "Imehifadhiwa %1\$s saa %2\$s",
+    "Tap or swipe a glow to open it, or choose “Open the panel” above to open panels automatically when a message arrives." to "Gusa au telezesha mwanga kuufungua, au chagua “Fungua paneli” hapo juu ili paneli zifunguke zenyewe ujumbe unapofika.",
+    "Diagnostic log" to "Kumbukumbu ya utatuzi",
+    "Recent app events, saved to a file" to "Matukio ya karibuni ya programu, huhifadhiwa kwenye faili",
+    "Saving diagnostics…" to "Inahifadhi kumbukumbu ya utatuzi…",
+    "Diagnostics saved" to "Kumbukumbu ya utatuzi imehifadhiwa",
+    "Couldn't save the diagnostics" to "Imeshindwa kuhifadhi kumbukumbu ya utatuzi",
+    "Save diagnostic log" to "Hifadhi kumbukumbu ya utatuzi",
+    "Recent app events, with no notification text. Nothing is uploaded." to "Matukio ya karibuni ya programu, bila maandishi ya arifa. Hakuna kinachopakiwa mtandaoni.",
+    "Includes your Glint and Android versions, device model and the last 200 app events. No notification text or account details are included." to "Inajumuisha matoleo yako ya Glint na Android, aina ya kifaa na matukio 200 ya mwisho ya programu. Hakuna maandishi ya arifa au taarifa za akaunti."
 )

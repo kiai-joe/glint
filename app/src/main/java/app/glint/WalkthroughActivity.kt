@@ -95,7 +95,7 @@ class WalkthroughActivity : Page() {
                 ))
             },
             Step("Swipe in, read, reply.",
-                "Tap a glow or swipe it inward and the messages open beside it. Reply, mark as read or clear them without leaving what you're doing.",
+                "Tap a glow or swipe it inward and the messages open beside it. Reply, mark as read or clear them without leaving what you're doing. Or have new notifications open their panel straight away when they arrive.",
             ) { panelArt() },
             Step("Corners that do things.",
                 "Short lines on the sides turn into controls: brightness, volume, apps and quick tools. They stay off until you turn them on.",

@@ -269,7 +269,7 @@ object LockOverlay {
 
     /** Explains what the accessibility service is for before sending people to switch it on. */
     fun explain(a: android.app.Activity) {
-        android.app.AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        Dialogs.builder(a)
             .setTitle(tr("Glows on the lock screen"))
             .setMessage(tr("Android only lets an accessibility service draw above the lock screen. Glint uses it for that alone: it doesn't read your screen, your typing or anything else.\n\nIn the next screen, open Glint (it may be under Installed apps or Downloaded apps) and switch it on. If it's greyed out, go to App info for Glint, tap ⋮ and choose Allow restricted settings, then try again."))
             .setPositiveButton(tr("Open settings")) { _, _ -> runCatching { a.startActivity(settingsIntent()) } }

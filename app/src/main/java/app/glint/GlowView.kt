@@ -35,11 +35,40 @@ class GlowView(c: Context, val id: String) : View(c) {
     var edge = -1
     private val slot = GlowPainter.Slot()
 
+    private var pressed = false
+    private var hasPress = false
+    private var pressDownAt = 0L
+    private var pressUpAt = 0L
+
+    /** Starts or ends the brief press highlight; [GlowController] calls this from the touch view. */
+    fun press(down: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        if (down) {
+            pressed = true; hasPress = true; pressDownAt = now; pressUpAt = 0L
+        } else if (pressed) {
+            pressed = false; pressUpAt = now
+        }
+        invalidate()
+    }
+
+    /** 0..1 press pulse: rises quickly while held, then fades out after release. */
+    private fun pulseLevel(now: Long, animate: Boolean): Float {
+        if (!hasPress) return 0f
+        if (!animate) return if (pressed) 1f else 0f
+        val heldMs = ((if (pressed) now else pressUpAt) - pressDownAt).coerceAtLeast(0L)
+        val rise = (heldMs / 1000f / 0.06f).coerceIn(0f, 1f)
+        if (pressed) return rise
+        val sinceUp = (now - pressUpAt) / 1000f
+        if (sinceUp < 0f || sinceUp > 0.24f) return 0f
+        return rise * (1f - sinceUp / 0.24f)
+    }
+
     override fun onDraw(cv: Canvas) {
         val g = Store.get(id) ?: return
         val e = if (edge >= 0) edge else g.edge
         val saver = GlowController.lowPower
-        val age = if (saver) 99f else (SystemClock.elapsedRealtime() - arrivalAt) / 1000f
+        val now = SystemClock.elapsedRealtime()
+        val age = if (saver) 99f else (now - arrivalAt) / 1000f
         var boost = if (saver) 0.85f else 0.55f + 0.45f * exp(-age / 2.2f)
         // night dimming: while quiet hours hold the screen, the glow draws at half strength
         if (Prefs.nightDim && GlowController.quietNowCached()) boost *= 0.55f
@@ -47,7 +76,8 @@ class GlowView(c: Context, val id: String) : View(c) {
         GlowPainter.draw(
             cv, e, edgeLine, pad, stripLen,
             context.dpf(g.thickness.toFloat()), context.dpf(g.bloom.toFloat()),
-            g.color, if (saver) "Steady" else g.animation, SystemClock.elapsedRealtime() / 1000f, boost, age = age, slot = slot
+            g.color, if (saver) "Steady" else g.animation, now / 1000f, boost, age = age, slot = slot,
+            pulse = pulseLevel(now, animate = !saver)
         )
     }
 }

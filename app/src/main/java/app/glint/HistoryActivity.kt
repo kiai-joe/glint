@@ -1,6 +1,5 @@
 package app.glint
 
-import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -109,7 +108,7 @@ class HistoryActivity : Page() {
     }
 
     private fun confirmClear() {
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        Dialogs.builder(this)
             .setTitle(tr("Clear history"))
             .setMessage(tr("Everything in the log goes away. Nothing outside Glint is affected."))
             .setPositiveButton(tr("Clear")) { _, _ -> History.clear(this) { load() } }

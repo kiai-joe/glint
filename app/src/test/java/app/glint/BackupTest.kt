@@ -137,6 +137,8 @@ class BackupTest {
         val parsed = Backup.parse(json)
         assertNotNull(parsed)
         assertTrue(parsed!!.glows.isEmpty())
+        assertEquals("1.1.2", parsed.appVersion)
+        assertEquals("2026-01-01T00:00:00+0000", parsed.created)
         val expected = values.filterKeys { it in Prefs.BACKUP_KEYS || it in CornerPrefs.BACKUP_KEYS || it.startsWith("last_") }
         assertEquals(expected, parsed.settings)
     }
@@ -157,5 +159,21 @@ class BackupTest {
         assertEquals(1320, parsed.settings["quiet_start"])
         assertEquals(420, parsed.settings["quiet_end"])
         assertEquals(true, parsed.settings["priority_only"])
+    }
+
+    @Test
+    fun parsesSavedDateAndAppVersion() {
+        val text = """{"format":"glint-backup","version":1,"app":"1.4.0","created":"2026-01-02T03:04:05+0300","glows":[],"settings":{}}"""
+        val parsed = Backup.parse(text)
+        assertNotNull(parsed)
+        assertEquals("1.4.0", parsed!!.appVersion)
+        assertEquals("2026-01-02T03:04:05+0300", parsed.created)
+        assertNotNull(Backup.savedAt(parsed.created))
+        assertNull(Backup.savedAt("not a date"))
+        assertNull(Backup.savedAt(null))
+        // older files without metadata still restore, they just have nothing to show
+        val old = Backup.parse(backup())!!
+        assertNull(old.created)
+        assertNull(old.appVersion)
     }
 }

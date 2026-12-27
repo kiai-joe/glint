@@ -1,7 +1,6 @@
 package app.glint
 
 import android.annotation.SuppressLint
-import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.GradientDrawable
@@ -381,7 +380,7 @@ class EditActivity : Page() {
 
     /** Asks for contact access so "Starred contacts only" can see the starred list. */
     private fun askContacts(toggle: Toggle) {
-        android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        Dialogs.builder(this)
             .setTitle(tr("Contacts access"))
             .setMessage(tr("Glint reads only the starred contacts' names and numbers to decide which messages glow. It never sends them anywhere and doesn't read anything else."))
             .setPositiveButton(tr("Allow")) { _, _ ->
@@ -433,7 +432,7 @@ class EditActivity : Page() {
         val wrap = FrameLayout(this).apply { setPadding(dp(24), dp(12), dp(24), 0) }
         wrap.addView(input, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        Dialogs.builder(this)
             .setTitle(tr("Muted words"))
             .setMessage(tr("One word or phrase per line. A message containing any of them never lights this glow — useful for offers, OTP spam or group noise."))
             .setView(wrap)
@@ -448,7 +447,7 @@ class EditActivity : Page() {
     }
 
     private fun confirmRemove() {
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        Dialogs.builder(this)
             .setTitle(trf("Remove %s?", g.label))
             .setMessage(tr(if (g.group) "The group and its glow go away. The apps themselves stay on your phone." else "Its glow goes away. You can add it again any time."))
             .setPositiveButton(tr("Remove")) { _, _ ->

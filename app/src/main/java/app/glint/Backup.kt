@@ -59,9 +59,19 @@ object Backup {
     data class Result(val glows: Int, val missingApps: Int)
 
     /** A file that passed every check, ready to apply. */
-    class Parsed internal constructor(internal val glows: List<Glow>, internal val settings: Map<String, Any>)
+    class Parsed internal constructor(
+        internal val glows: List<Glow>,
+        internal val settings: Map<String, Any>,
+        val created: String? = null,
+        val appVersion: String? = null
+    )
 
     fun fileName(): String = "glint-backup-" + SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) + ".json"
+
+    /** Parses the timestamp written by [snapshot]; null if missing or unreadable. */
+    internal fun savedAt(created: String?): Date? = created?.let {
+        runCatching { SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ", Locale.US).parse(it) }.getOrNull()
+    }
 
     /**
      * Pure snapshot builder, so backup/restore round-trips can be tested without Android.
@@ -217,7 +227,9 @@ object Backup {
             }
             else -> return null
         }
-        return Parsed(glows, settings)
+        val created = (o.opt("created") as? String)?.takeIf { it.isNotBlank() }
+        val appVersion = (o.opt("app") as? String)?.takeIf { it.isNotBlank() }
+        return Parsed(glows, settings, created, appVersion)
     }
 
     /** Main thread: replaces the current setup with a checked backup. */

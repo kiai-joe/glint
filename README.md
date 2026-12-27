@@ -16,13 +16,16 @@ no ads, and no analytics. Notification data stays on the device.
 | <img src="docs/screenshots/glows.png" alt="Glows tab" width="300"> | <img src="docs/screenshots/glow-edit.png" alt="Editing a glow" width="300"> |
 | **Corners** | **Settings** |
 | <img src="docs/screenshots/corners.png" alt="Corners tab" width="300"> | <img src="docs/screenshots/settings.png" alt="Settings tab" width="300"> |
+| **Settings, light theme** | **Opening & reading** |
+| <img src="docs/screenshots/settings-light.png" alt="Settings tab in the light theme" width="300"> | <img src="docs/screenshots/opening-light.png" alt="Opening and reading preferences in the light theme" width="300"> |
 
 ## Features
 
 - **Edge glows per app or group** — choose the edge, position, length, thickness, bloom, colour, and
   animation for each app, or give several apps one shared glow. New glows start in the colour of
   the app's own launcher icon.
-- **Peek without leaving what you are doing** — tap or swipe a glow to open its panel. Read the
+- **Peek without leaving what you are doing** — tap or swipe a glow to open its panel, or choose to
+  open panels automatically when a message arrives. Read the
   latest message or conversation thread, expand older unread messages, reply using the app's own
   reply action (or reply all when it offers one), mark it read, snooze it, use the app's archive,
   delete, mute or call-back actions, open the app, or open a web link from the message. Accidental
@@ -53,7 +56,11 @@ no ads, and no analytics. Notification data stays on the device.
 - **Resilient notification reader** — a periodic JobScheduler check plus a short backoff retry keeps
   the notification listener connected when Android or an OEM drops it.
 - **Local backup and restore** — export your apps, groups, and settings to a JSON file and restore
-  them through the system file picker. Notification contents are not included.
+  them through the system file picker. The restore confirmation shows when the backup was saved and
+  which Glint version made it. Notification contents are not included.
+- **Local diagnostic log** — recent app events are kept in memory, never uploaded, and can be saved
+  to a text file through the system file picker for troubleshooting. Notification text is not
+  included.
 - **Private by design** — no INTERNET permission, no telemetry, no cloud sync, and Android cloud
   backup is disabled. Use the built-in file backup to move your setup.
 - **Corners** — a second tab turns four short strips on the left and right edges (near the top and

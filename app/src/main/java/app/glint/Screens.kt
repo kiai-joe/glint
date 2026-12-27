@@ -51,7 +51,7 @@ class PickerActivity : Page() {
     /** An app in a group only gets its own glow by leaving the group: say so first. */
     private fun confirmLeaveGroup(a: Apps.Info, group: Glow) {
         val last = group.pkgs.size == 1
-        android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        Dialogs.builder(this)
             .setTitle(trf("Give %s its own glow?", a.label))
             .setMessage(if (last) trf("%1\$s is the only app in %2\$s, so the group goes away and %1\$s glows on its own.", a.label, group.label)
                 else trf("%1\$s will leave %2\$s and glow on its own. Its unread messages move with it.", a.label, group.label))

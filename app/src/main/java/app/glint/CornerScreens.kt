@@ -210,7 +210,7 @@ class CornerEditActivity : Page() {
         return ui.item(null, title, gestureSub(value), ui.hbox().apply { addView(v); addView(ui.chevron()) }) {
             val choices = gestureChoices()
             val names = choices.map { tr(Corners.gestureTitle(it)) }.toTypedArray()
-            android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            Dialogs.builder(this)
                 .setTitle(tr(title))
                 .setSingleChoiceItems(names, choices.indexOf(value).coerceAtLeast(0)) { d, which ->
                     set(choices[which]); d.dismiss()

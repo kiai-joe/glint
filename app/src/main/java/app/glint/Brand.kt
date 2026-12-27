@@ -63,14 +63,17 @@ object Theme {
     const val LIGHT = "light"
     const val DARK = "dark"
 
+    /** Works out whether [c] should use the light appearance without changing the palette. */
+    fun isLight(c: android.content.Context): Boolean = when (Prefs.theme) {
+        LIGHT -> true
+        DARK -> false
+        else -> (c.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) !=
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+    }
+
     /** Works out light or dark for [c] and applies it to the palette. Returns true for light. */
     fun apply(c: android.content.Context): Boolean {
-        C.light = when (Prefs.theme) {
-            LIGHT -> true
-            DARK -> false
-            else -> (c.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) !=
-                android.content.res.Configuration.UI_MODE_NIGHT_YES
-        }
+        C.light = isLight(c)
         C.contrast = Prefs.highContrast
         return C.light
     }

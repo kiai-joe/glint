@@ -26,7 +26,6 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.EditText
 import android.widget.FrameLayout
-import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.min
@@ -694,10 +693,11 @@ object GlowController {
         val touch = View(ctx).apply { contentDescription = describe(id) }
         val s = Strip(id, view, vis, overlayLp(false), touch, overlayLp(true))
 
-        var x0 = 0f; var y0 = 0f; var mode = 0; var startAt = 0f
-        var lastTapAt = 0L
+        val gesture = GlowGesture(
+            ctx.dpf(18f), ctx.dpf(28f), ctx.dpf(56f), DOUBLE_TAP_MS
+        )
         val hold = Runnable {
-            if (mode == 0) { mode = 2; Haptics.heavy(touch.context) }
+            if (gesture.hold()) Haptics.heavy(touch.context)
         }
         val tapOpen = Runnable { if (Store.get(id)?.enabled == true) openPeek(id) }
         /**
@@ -722,59 +722,55 @@ object GlowController {
             val primary = if (vertical) h else w
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    x0 = ev.rawX; y0 = ev.rawY; mode = 0; startAt = s.start
+                    gesture.down(ev.rawX, ev.rawY, s.edge, s.start)
                     main.removeCallbacks(tapOpen)
+                    s.view.press(true)
                     main.postDelayed(hold, android.view.ViewConfiguration.getLongPressTimeout().toLong())
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = ev.rawX - x0; val dy = ev.rawY - y0
-                    val inward = if (vertical) dx * (if (s.edge == 0) 1 else -1) else dy * (if (s.edge == 2) 1 else -1)
-                    val along = if (vertical) dy else dx
-                    if (mode == 0) {
-                        val moved = hypot(dx, dy)
-                        if (moved <= ctx.dpf(18f)) {
-                            // small finger roll still counts as a tap; wait for more movement
-                        } else if (inward > ctx.dpf(28f) && inward > abs(along)) {
-                            main.removeCallbacks(hold); mode = 3
-                        } else {
-                            main.removeCallbacks(hold); mode = 5
-                        }
-                    }
-                    if (mode == 2) {
-                        place(s, s.edge, (startAt + along).coerceIn(0f, primary - s.len), s.len, w, h)
-                    } else if (mode == 3 && inward > ctx.dpf(56f)) {
-                        mode = 4
-                        if (prefs.swipeToOpen) openPeek(id)
+                    val opened = gesture.move(ev.rawX, ev.rawY)
+                    if (gesture.mode != GlowGesture.Mode.TAP && gesture.mode != GlowGesture.Mode.HOLD)
+                        main.removeCallbacks(hold)
+                    if (gesture.mode == GlowGesture.Mode.HOLD) {
+                        place(s, s.edge, (gesture.startAt + gesture.along).coerceIn(0f, primary - s.len), s.len, w, h)
+                    } else if (opened && prefs.swipeToOpen) {
+                        openPeek(id)
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     main.removeCallbacks(hold)
-                    if (mode == 0 && ev.actionMasked == MotionEvent.ACTION_UP) {
-                        val now = SystemClock.elapsedRealtime()
-                        if (Prefs.doubleTap && now - lastTapAt < DOUBLE_TAP_MS) {
-                            lastTapAt = 0
-                            main.removeCallbacks(tapOpen)
-                            dismiss()
-                        } else {
-                            lastTapAt = now
-                            if (Prefs.tapToOpen) {
+                    s.view.press(false)
+                    if (ev.actionMasked == MotionEvent.ACTION_UP) {
+                        when (gesture.up(SystemClock.elapsedRealtime(), Prefs.doubleTap, Prefs.tapToOpen)) {
+                            GlowGesture.Up.TAP_OPEN_INSTANT -> {
+                                Haptics.click(touch.context)
+                                main.removeCallbacks(tapOpen)
+                                tapOpen.run()
+                            }
+                            GlowGesture.Up.TAP_OPEN_DELAYED -> {
                                 // acknowledge the tap right away; with double-tap clearing on, the panel
                                 // itself waits a moment so a second tap can still clear instead
                                 Haptics.click(touch.context)
                                 main.removeCallbacks(tapOpen)
-                                if (Prefs.doubleTap) main.postDelayed(tapOpen, DOUBLE_TAP_MS) else tapOpen.run()
+                                main.postDelayed(tapOpen, DOUBLE_TAP_MS)
                             }
+                            GlowGesture.Up.DOUBLE_TAP_CLEAR -> {
+                                main.removeCallbacks(tapOpen)
+                                dismiss()
+                            }
+                            GlowGesture.Up.DRAG_END -> {
+                                val natural = (g.length * primary).coerceIn(ctx.dpf(24f), primary)
+                                val onScreen = (s.start / (primary - natural).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                // store it relative to the phone's own edge, whatever way it's turned
+                                g.position = ((if (screenEdge(g).second) 1f - onScreen else onScreen) * 100f).toInt() / 100f
+                                Store.save(g)
+                                layoutStrips()
+                            }
+                            GlowGesture.Up.NONE -> {}
                         }
+                    } else {
+                        gesture.cancel()
                     }
-                    if (mode == 2) {
-                        val natural = (g.length * primary).coerceIn(ctx.dpf(24f), primary)
-                        val onScreen = (s.start / (primary - natural).coerceAtLeast(1f)).coerceIn(0f, 1f)
-                        // store it relative to the phone's own edge, whatever way it's turned
-                        g.position = ((if (screenEdge(g).second) 1f - onScreen else onScreen) * 100f).toInt() / 100f
-                        Store.save(g)
-                        layoutStrips()
-                    }
-                    mode = 0
                 }
             }
             v.performClick()
