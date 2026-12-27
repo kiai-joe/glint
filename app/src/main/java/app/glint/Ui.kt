@@ -773,7 +773,8 @@ abstract class Page : Activity() {
         }
         root.addView(sv, lin(MATCH, 0, 1f))
         if (footer != null) {
-            footer.layoutParams = lin(MATCH, WRAP).apply { setMargins(side, dp(8), side, dp(16)) }
+            // use start/end margins (the same fields lin() sets) so the side gutters apply on every layout direction
+            footer.layoutParams = lin(MATCH, WRAP, top = dp(8), bottom = dp(16), start = side, end = side)
             root.addView(footer)
         }
         root.setOnApplyWindowInsetsListener { v, ins ->
