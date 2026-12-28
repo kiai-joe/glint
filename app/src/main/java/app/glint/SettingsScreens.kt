@@ -336,13 +336,10 @@ class SettingsActivity : Page() {
             "Once you've opened a panel, what you saw is cleared.",
             "Messages stay until you clear them, or read them in their own app.",
             read = { Prefs.clearAfterReading }, write = { Prefs.clearAfterReading = it }))
-        // belongs to the row above: set in a little, so it reads as part of it
-        r.add(toggleItem(null, "From the notification shade too",
+        r.add(toggleItem(R.drawable.lc_bell, "From the notification shade too",
             "Messages you reply to, open or clear in Glint also leave the notification shade.",
             "The notification shade keeps its own copy until you clear it there.",
-            read = { Prefs.clearShadeOnReply }, write = { Prefs.clearShadeOnReply = it }).apply {
-                setPadding(paddingLeft + dp(54), paddingTop, paddingRight, paddingBottom)
-            })
+            read = { Prefs.clearShadeOnReply }, write = { Prefs.clearShadeOnReply = it }))
         r.add(toggleItem(R.drawable.lc_x, "Double-tap to clear",
             "Tap a glow twice to clear it, with 5 seconds to undo. A single tap opens a moment later.",
             "Taps open instantly, as usual.",
