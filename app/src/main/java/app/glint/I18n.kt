@@ -102,6 +102,7 @@ private val SW: Map<String, String> = mapOf(
     "Copied" to "Imenakiliwa",
     "Copy code" to "Nakili msimbo",
     "Reply templates" to "Violezo vya kujibu",
+    "Reset" to "Rejesha",
     "One reply per line, up to five. They appear above the reply box." to
         "Jibu moja kwa mstari, hadi matano. Yanaonekana juu ya sanduku la kujibu.",
     "Save" to "Hifadhi",
@@ -908,5 +909,93 @@ private val SW: Map<String, String> = mapOf(
     "Couldn't save the diagnostics" to "Imeshindwa kuhifadhi kumbukumbu ya utatuzi",
     "Save diagnostic log" to "Hifadhi kumbukumbu ya utatuzi",
     "Recent app events, with no notification text. Nothing is uploaded." to "Matukio ya karibuni ya programu, bila maandishi ya arifa. Hakuna kinachopakiwa mtandaoni.",
-    "Includes your Glint and Android versions, device model and the last 200 app events. No notification text or account details are included." to "Inajumuisha matoleo yako ya Glint na Android, aina ya kifaa na matukio 200 ya mwisho ya programu. Hakuna maandishi ya arifa au taarifa za akaunti."
+    "Includes your Glint and Android versions, device model and the last 200 app events. No notification text or account details are included." to "Inajumuisha matoleo yako ya Glint na Android, aina ya kifaa na matukio 200 ya mwisho ya programu. Hakuna maandishi ya arifa au taarifa za akaunti.",
+
+    // ---- walkthrough 1.5
+    "Edge glows" to "Miale ukingoni",
+    "When an app you care about has something new, Glint lights a thin sliver of the screen edge. No banners, no sounds — just a quiet glow you can notice at a glance." to
+        "Programu unayoijali inapokuwa na jipya, Glint huwasha ukanda mwembamba wa ukingo wa skrini. Hakuna mabango, hakuna sauti — ni mwanga tulivu tu unaoweza kuona kwa mtazamo mmoja.",
+    "Make it yours" to "Iwe yako",
+    "Read & reply" to "Soma na ujibu",
+    "Quiet & focus" to "Utulivu na umakini",
+    "Private & yours" to "Faragha na yako",
+    "Only the apps you add" to "Programu unazoongeza pekee",
+    "No banners, no sounds" to "Hakuna mabango, hakuna sauti",
+    "Every app, its own glow." to "Kila programu, mwanga wake.",
+    "Give each app its own colour, edge, length, bloom and animation. Group apps to share one glow, or filter each glow to starred contacts, skip verification codes and mute words." to
+        "Ipe kila programu rangi yake, ukingo, urefu, mng'ao na mwendo. Kusanya programu kwenye kikundi zishiriki mwanga mmoja, au chuja kila mwanga kwa anwani zinazopendwa, ruka misimbo ya uthibitisho na nyamazisha maneno.",
+    "Colour, edge & animation" to "Rangi, ukingo na mwendo",
+    "Groups & per-glow filters" to "Vikundi na vichujio vya kila mwanga",
+    "Open, read, reply in place." to "Fungua, soma, jibu hapo hapo.",
+    "Tap a glow, swipe it inward, or let new messages open their panel automatically. Read the thread, reply or reply all, mark as read, snooze, use app actions like archive, or clear with undo — without leaving what you're doing." to
+        "Gusa mwanga, uutelezeshe ndani, au uache ujumbe mpya ufungue paneli yake yenyewe. Soma mazungumzo, jibu au ujibu wote, weka kama umesomwa, ahirisha, tumia vitendo vya programu kama kuhifadhi, au futa na kutendua — bila kuacha unachofanya.",
+    "Tap, swipe or open automatically" to "Gusa, telezesha au fungua yenyewe",
+    "Reply, snooze, clear & undo" to "Jibu, ahirisha, futa na tendua",
+    "Quick replies, one tap away." to "Majibu ya haraka, gusa moja.",
+    "Save up to five replies in Settings › Reply templates. They sit above the reply box in every panel — tap one to fill in your reply, then edit or send." to
+        "Hifadhi hadi majibu matano kwenye Mipangilio › Violezo vya kujibu. Yanakaa juu ya sanduku la kujibu kwenye kila paneli — gusa moja kujaza jibu lako, kisha hariri au tuma.",
+    "Up to five personal replies" to "Hadi majibu matano yako",
+    "Edit and reorder in Settings" to "Hariri na panga upya kwenye Mipangilio",
+    "Quiet when you need it." to "Kimya unapohitaji.",
+    "Quiet hours keep the screen dark and panels closed while glows still light up. Quiet while using holds glows until you leave chosen apps, and Do Not Disturb or silent channels only glow. Pause everything from Quick Settings or a corner." to
+        "Saa za kimya huweka skrini giza na paneli zimefungwa wakati miale inaendelea kuwaka. Kimya ukitumia hushikilia miale hadi uondoke kwenye programu ulizochagua, na Usinisumbue au njia za kimya huwaka tu. Sitisha yote kutoka Mipangilio ya Haraka au pembe.",
+    "Quiet hours & quiet apps" to "Saa za kimya na programu za kimya",
+    "Respects Do Not Disturb" to "Huheshimu Usinisumbue",
+    "Pause from Quick Settings" to "Sitisha kutoka Mipangilio ya Haraka",
+    "Show glows over your real lock screen with the optional accessibility service, or use Glint's own dark clock-and-glow screen. A new notification can wake the screen dimly, and message content still waits for you to unlock." to
+        "Onyesha miale juu ya skrini yako halisi iliyofungwa kwa huduma ya ufikivu ya hiari, au tumia skrini yake nyeusi ya Glint yenye saa na miale. Arifa mpya inaweza kuwasha skrini kwa ufifi, na maudhui ya ujumbe bado yanasubiri hadi ufungue.",
+    "Optional lock-screen overlay" to "Kifuniko cha hiari cha skrini iliyofungwa",
+    "Dim wake for new messages" to "Kuwasha kwa ufifi kwa ujumbe mpya",
+    "Turn four short side strips into controls: swipe in for brightness with extra dim, volume, screen timeout, apps, quick tools or contacts. Tap or hold for one more action, and corners rest on the lock screen, in landscape or in chosen apps." to
+        "Geuza mistari minne mifupi ya pembeni kuwa vidhibiti: telezesha ndani kwa mwangaza na giza zaidi, sauti, muda wa skrini, programu, zana za haraka au watu. Gusa au shikilia kwa kitendo kimoja zaidi, na pembe hupumzika kwenye skrini iliyofungwa, simu ikiwa imelazwa au kwenye programu ulizochagua.",
+    "Rulers & pickers wrap around corners" to "Rula na vichaguo huzunguka pembe",
+    "Tap, hold and rest controls" to "Gusa, shikilia na vidhibiti vya kupumzika",
+    "No internet. No accounts." to "Hakuna intaneti. Hakuna akaunti.",
+    "Every feature is free, with no ads or tracking. Glint has no internet permission, history stays off until you turn it on, and backups and diagnostic logs are saved only where you choose. Make it light or dark, in English or Kiswahili." to
+        "Kila kipengele ni bure, bila matangazo wala ufuatiliaji. Glint haina ruhusa ya intaneti, historia hubaki imezimwa hadi uiwashe, na nakala za akiba na kumbukumbu za utatuzi huhifadhiwa tu mahali unapochagua. Iweke mwanga au giza, kwa Kiingereza au Kiswahili.",
+    "History off by default" to "Historia imezimwa kwa kawaida",
+    "Local backup, restore & logs" to "Nakala, kurejesha na kumbukumbu za ndani",
+    "Light or dark · English or Kiswahili" to "Mwanga au giza · Kiingereza au Kiswahili",
+    "Tap one to fill the reply" to "Gusa moja kujaza jibu",
+    "Glows wait in chosen apps" to "Miale husubiri kwenye programu ulizochagua",
+    "Glows, but stays quiet" to "Huwa mwanga tu, hakuna sauti",
+    "Lock-screen glows" to "Miale kwenye skrini iliyofungwa",
+    "Optional accessibility overlay" to "Kifuniko cha hiari cha ufikivu",
+    "Wake screen dimly" to "Washa skrini kwa ufifi",
+    "New messages only" to "Ujumbe mpya pekee",
+    "Unlock to read" to "Fungua kusoma",
+    "Content stays private" to "Maudhui hubaki faragha",
+    "No internet permission" to "Hakuna ruhusa ya intaneti",
+    "Nothing leaves your phone" to "Hakuna kinachoondoka kwenye simu",
+    "No accounts or ads" to "Hakuna akaunti wala matangazo",
+    "Every feature is free" to "Kila kipengele ni bure",
+    "Only local backups and logs" to "Nakala na kumbukumbu za ndani pekee",
+    "On my way" to "Nipo njiani",
+    "Later" to "Baadaye",
+
+    // ---- reply templates editor 1.5
+    "Shown above the reply box when you reply from a glow. Tap one to fill it in, then edit or send." to
+        "Huonekana juu ya sanduku la kujibu unapojibu kutoka kwenye mwanga. Gusa moja kuijaza, kisha hariri au tuma.",
+    "Preview" to "Onyesho la awali",
+    "Quick replies" to "Majibu ya haraka",
+    "Reply to Amina" to "Mjibu Amina",
+    "Your replies" to "Majibu yako",
+    "Add reply" to "Ongeza jibu",
+    "Five replies is the limit" to "Kikomo ni majibu matano",
+    "Up to five replies. Keep them short so they're easy to tap in the panel." to
+        "Hadi majibu matano. Yawe mafupi ili kuwa rahisi kugusa kwenye paneli.",
+    "Add at least one reply." to "Ongeza angalau jibu moja.",
+    "Add a reply below to see it here." to "Ongeza jibu hapa chini kuona onyesho hapa.",
+    "Save templates" to "Hifadhi violezo",
+    "Discard changes?" to "Unatupa mabadiliko?",
+    "Your edits to reply templates won't be saved." to "Uhariri wako wa violezo vya kujibu hautahifadhiwa.",
+    "Discard" to "Tupa",
+    "Keep editing" to "Endelea kuhariri",
+    "Reply template %d" to "Kiolezo cha jibu %d",
+    "Write a short reply" to "Andika jibu fupi",
+    "Remove reply" to "Ondoa jibu",
+    "Move up" to "Sogeza juu",
+    "Move down" to "Sogeza chini",
+    "%d reply" to "jibu %d",
+    "%d replies" to "majibu %d"
 )

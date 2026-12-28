@@ -26,6 +26,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.min
@@ -888,7 +889,12 @@ object GlowController {
                 bar?.visibility = View.VISIBLE
                 val barBox = bar?.parent as? ViewGroup
                 val templates = barBox?.getChildAt(0)
-                if (templates is ViewGroup && templates.childCount > 0) templates.visibility = View.VISIBLE
+                val chips = when (templates) {
+                    is HorizontalScrollView -> templates.getChildAt(0) as? ViewGroup
+                    is ViewGroup -> templates
+                    else -> null
+                }
+                if (templates is View && chips != null && chips.childCount > 0) templates.visibility = View.VISIBLE
                 panelKeyboard(newField)
             }
         }

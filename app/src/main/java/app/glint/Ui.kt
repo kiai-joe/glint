@@ -142,6 +142,27 @@ class Ui(val c: Context) {
         return row
     }
 
+    /** A saved reply pill. User-written text is shown as-is (never translated) and stays one line. */
+    fun templateChip(label: String, onClick: (() -> Unit)? = null): LinearLayout = hbox().apply {
+        setPadding(dp(13), dp(8), dp(13), dp(8))
+        minimumHeight = dp(38)
+        background = GradientDrawable().apply {
+            cornerRadius = c.dpf(19f); setColor(C.SURFACE_HI); setStroke(dp(1), C.LINE_STRONG)
+        }
+        addView(text(label, 13.5f, C.TEXT, F.medium).apply {
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+            maxWidth = dp(190)
+        })
+        if (onClick != null) {
+            setOnClickListener { onClick() }
+            foreground = android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(C.RIPPLE), null,
+                GradientDrawable().apply { cornerRadius = c.dpf(19f); setColor(Color.WHITE) })
+            contentDescription = label
+        }
+    }
+
     /** Small rounded button with an optional leading icon, e.g. "+ Add". */
     fun chipButton(label: String, iconRes: Int? = null, onClick: () -> Unit): View = hbox().apply {
         setPadding(dp(if (iconRes != null) 10 else 14), dp(7), dp(14), dp(7))
@@ -302,12 +323,12 @@ class Ui(val c: Context) {
     }
 
     /** Round back button, the page heading right after it, and an optional action on the right. */
-    fun back(a: Activity, trailing: View? = null, title: CharSequence? = null, size: Float = 32f): View {
+    fun back(a: Activity, trailing: View? = null, title: CharSequence? = null, size: Float = 32f, onBack: (() -> Unit)? = null): View {
         val r = hbox().apply { setPadding(0, dp(8), 0, dp(8)) }
         val b = FrameLayout(c).apply {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(C.SURFACE) }
             addView(lucide(R.drawable.lc_arrow_left, 20), FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
-            setOnClickListener { a.finish() }
+            setOnClickListener { if (onBack != null) onBack() else a.finish() }
             contentDescription = tr("Back")
         }
         pressable(b)

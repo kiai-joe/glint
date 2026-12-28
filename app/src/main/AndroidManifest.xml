@@ -67,6 +67,7 @@
         <activity android:name=".GroupActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".QuietActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".SettingsActivity" android:exported="false"/>
+        <activity android:name=".TemplatesActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".HistoryActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".CornerEditActivity" android:exported="false" />
         <activity android:name=".CornerChooseActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />

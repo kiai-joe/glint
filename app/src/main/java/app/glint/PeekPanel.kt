@@ -14,6 +14,7 @@ import android.text.TextUtils
 import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import kotlin.math.abs
@@ -410,24 +411,30 @@ object PeekPanel {
         }
         bar.addView(send, lin(c.dp(40), c.dp(40)))
         // the reply box with the canned-response row above it; they share one vbox so they stack
-        val templates = ui.hbox().apply { visibility = View.GONE; setPadding(0, 0, 0, c.dp(12)) }
+        val templates = ui.hbox()
         for (t in Prefs.replyTemplates) {
-            templates.addView(ui.chipButton(t, null) {
+            templates.addView(ui.templateChip(t) {
                 field.setText(t)
                 field.setSelection(t.length)
             }, lin(WRAP, WRAP, end = c.dp(8)))
         }
+        val templatesScroll = HorizontalScrollView(c).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+            visibility = View.GONE
+            addView(templates)
+        }
         val barBox = ui.vbox()
-        barBox.addView(templates, lin(MATCH, WRAP))
+        barBox.addView(templatesScroll, lin(MATCH, WRAP, bottom = c.dp(10)))
         barBox.addView(bar, lin(MATCH, WRAP))
         holder.addView(barBox, lin(MATCH, WRAP))
         fun showBar() {
-            if (templates.childCount > 0) templates.visibility = View.VISIBLE
+            if (templates.childCount > 0) templatesScroll.visibility = View.VISIBLE
             bar.visibility = View.VISIBLE
         }
         fun hideBar() {
             bar.visibility = View.GONE
-            templates.visibility = View.GONE
+            templatesScroll.visibility = View.GONE
         }
 
         val outer = ui.vbox()

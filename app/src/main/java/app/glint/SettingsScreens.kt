@@ -131,7 +131,9 @@ class SettingsTab(private val a: Page) {
 
         view.addView(ui.section("Messages"))
         val m = ui.card()
-        row(m, "templates", R.drawable.lc_reply, "Reply templates") { SettingsActions.editTemplates(a) { refresh() } }
+        row(m, "templates", R.drawable.lc_reply, "Reply templates") {
+            a.startActivity(Intent(a, TemplatesActivity::class.java))
+        }
         row(m, "history", R.drawable.lc_history, "History") { page("history") }
         view.addView(m)
 
@@ -226,35 +228,13 @@ object SettingsActions {
     }
 
     fun templatesSummary(): String {
-        val joined = Prefs.replyTemplates.joinToString(" · ")
-        return if (joined.length <= 40) joined else joined.take(38).trimEnd() + "…"
-    }
-
-    /** The canned replies shown above the reply box: one per line, up to five. */
-    fun editTemplates(a: Activity, done: () -> Unit) {
-        val input = android.widget.EditText(a).apply {
-            setText(Prefs.replyTemplates.joinToString("\n"))
-            minLines = 3; maxLines = 6
-            setSingleLine(false)
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or
-                    android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
-                    android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            setSelection(text?.length ?: 0)
-        }
-        val pad = a.dp(24)
-        val wrap = android.widget.FrameLayout(a).apply { setPadding(pad, pad / 2, pad, 0) }
-        wrap.addView(input, android.widget.FrameLayout.LayoutParams(
-            android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.WRAP_CONTENT))
-        Dialogs.builder(a)
-            .setTitle(tr("Reply templates"))
-            .setMessage(tr("One reply per line, up to five. They appear above the reply box."))
-            .setView(wrap)
-            .setPositiveButton(tr("Save")) { _, _ ->
-                Prefs.replyTemplates = input.text?.toString()?.split('\n').orEmpty()
-                done()
-            }
-            .setNegativeButton(tr("Cancel"), null)
-            .show()
+        val templates = Prefs.replyTemplates
+        if (templates.isEmpty()) return ""
+        val count = trf(if (templates.size == 1) "%d reply" else "%d replies", templates.size)
+        val joined = count + " · " + templates.joinToString(" · ")
+        if (joined.length <= 44) return joined
+        val cut = joined.take(42).let { if (it.last().isHighSurrogate()) it.dropLast(1) else it }
+        return cut.trimEnd() + "…"
     }
 
     /** English, Kiswahili, or whatever the phone uses. The screen redraws in the new language. */

@@ -18,6 +18,8 @@ no ads, and no analytics. Notification data stays on the device.
 | <img src="docs/screenshots/corners.png" alt="Corners tab" width="300"> | <img src="docs/screenshots/settings.png" alt="Settings tab" width="300"> |
 | **Settings, light theme** | **Opening & reading** |
 | <img src="docs/screenshots/settings-light.png" alt="Settings tab in the light theme" width="300"> | <img src="docs/screenshots/opening-light.png" alt="Opening and reading preferences in the light theme" width="300"> |
+| **Reply templates** | **Walkthrough** |
+| <img src="docs/screenshots/reply-templates.png" alt="Editing reply templates with a live preview" width="300"> | <img src="docs/screenshots/walkthrough.png" alt="Glint walkthrough, first page" width="300"> |
 
 ## Features
 
@@ -30,6 +32,9 @@ no ads, and no analytics. Notification data stays on the device.
   reply action (or reply all when it offers one), mark it read, snooze it, use the app's archive,
   delete, mute or call-back actions, open the app, or open a web link from the message. Accidental
   clears can be undone for a few seconds before the notification leaves the shade.
+- **Reply templates** — save up to five quick replies in a dedicated editor with a live preview,
+  reorder or remove them, and reset to the defaults. They sit in a scrollable row above the reply
+  box so one tap fills in the reply before you edit or send it.
 - **Smart stacking** — a burst of separate notifications from one app collapses into a single
   "N more from X" card; tap it to show every row, and show fewer again when you are done.
 - **Per-glow filters** — wake only for starred contacts, skip verification and code messages, or
@@ -184,7 +189,8 @@ at your keystore; without a valid keystore the release APK is unsigned.
 
 ## First run
 
-1. Open Glint and complete the short walkthrough.
+1. Open Glint and complete the guided walkthrough of glows, reply templates, quiet hours,
+   lock-screen support, corners and privacy.
 2. On the Permissions screen, grant **Notification access**.
 3. Grant **Draw over other apps**.
 4. Optionally enable the **Glint lock screen glows** accessibility service, usage access, and a

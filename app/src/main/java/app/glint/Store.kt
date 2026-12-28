@@ -157,9 +157,9 @@ object Prefs {
     /** Canned responses shown above the reply box, one per line. */
     var replyTemplates: List<String>
         get() = sp.getString("reply_templates", null)
-            ?.split('\n')?.map { it.trim() }?.filter { it.isNotEmpty() }
-            ?.take(5)?.takeIf { it.isNotEmpty() } ?: DEFAULT_TEMPLATES
-        set(v) = sp.edit().putString("reply_templates", v.filter { it.isNotBlank() }.take(5).joinToString("\n")).apply()
+            ?.split('\n')?.let(ReplyTemplates::clean)
+            ?.takeIf { it.isNotEmpty() } ?: DEFAULT_TEMPLATES
+        set(v) = sp.edit().putString("reply_templates", ReplyTemplates.clean(v).joinToString("\n")).apply()
 
     val DEFAULT_TEMPLATES = listOf("On my way", "Later", "👍")
 
