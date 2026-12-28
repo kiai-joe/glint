@@ -727,10 +727,13 @@ class SettingsActivity : Page() {
     }
 
     /** A small "working on it" box that can't be dismissed by accident. */
-    private fun busy(msg: String): android.app.AlertDialog {
-        val row = ui.hbox().apply { setPadding(dp(24), dp(22), dp(24), dp(22)) }
-        row.addView(android.widget.ProgressBar(this).apply { isIndeterminate = true }, lin(dp(28), dp(28), end = dp(16)))
-        row.addView(ui.text(tr(msg), 15f, C.TEXT, F.medium))
+    private fun busy(msg: String): android.app.Dialog {
+        val row = ui.hbox()
+        row.addView(android.widget.ProgressBar(this).apply {
+            isIndeterminate = true
+            indeterminateTintList = android.content.res.ColorStateList.valueOf(C.ACCENT)
+        }, lin(dp(26), dp(26), end = dp(14)))
+        row.addView(ui.text(tr(msg), 15.5f, C.TEXT, F.medium))
         return Dialogs.builder(this)
             .setView(row).setCancelable(false).show()
     }

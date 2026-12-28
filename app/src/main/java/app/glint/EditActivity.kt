@@ -423,19 +423,28 @@ class EditActivity : Page() {
     private fun editMuted() {
         val input = EditText(this).apply {
             setText(g.muted.joinToString("\n"))
-            minLines = 3; maxLines = 8
             setSingleLine(false)
+            maxLines = 8
+            gravity = android.view.Gravity.TOP or android.view.Gravity.START
             inputType = android.text.InputType.TYPE_CLASS_TEXT or
                     android.text.InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
             setSelection(text?.length ?: 0)
+            setTextColor(C.TEXT)
+            setHintTextColor(C.FAINT)
+            typeface = F.body
+            setTextSize(15.5f)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(MATCH, dp(100))
+            background = GradientDrawable().apply {
+                cornerRadius = dpf(16f)
+                setColor(C.BG)
+                setStroke(dp(1), C.LINE_STRONG)
+            }
         }
-        val wrap = FrameLayout(this).apply { setPadding(dp(24), dp(12), dp(24), 0) }
-        wrap.addView(input, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
         Dialogs.builder(this)
             .setTitle(tr("Muted words"))
             .setMessage(tr("One word or phrase per line. A message containing any of them never lights this glow — useful for offers, OTP spam or group noise."))
-            .setView(wrap)
+            .setView(input)
             .setPositiveButton(tr("Save")) { _, _ ->
                 g.muted = input.text?.toString()?.split('\n').orEmpty()
                     .map { it.trim() }.filter { it.isNotEmpty() }.distinct().toMutableList()
