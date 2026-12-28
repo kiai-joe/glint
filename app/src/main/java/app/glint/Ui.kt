@@ -21,7 +21,10 @@ import android.text.TextUtils
 import android.text.Editable
 import android.text.InputType
 import android.text.SpannableString
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.TextWatcher
+import android.text.style.ReplacementSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -41,6 +44,58 @@ import kotlin.math.min
 
 const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
 const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+
+/** Inline leading icon that keeps icon and label centered together as one line of text. */
+private class LeadingIconSpan(private val icon: Drawable, private val size: Int, private val gap: Int) : ReplacementSpan() {
+    override fun getSize(paint: Paint, text: CharSequence?, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int = size + gap
+
+    override fun draw(canvas: Canvas, text: CharSequence?, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) {
+        val fm = paint.fontMetrics
+        val line = fm.descent - fm.ascent
+        val iy = (y + fm.ascent + (line - size) / 2f).toInt()
+        icon.setBounds(x.toInt(), iy, x.toInt() + size, iy + size)
+        icon.draw(canvas)
+    }
+}
+
+/** Pill button whose leading icon travels with its centered label, even when the button is stretched. */
+class GlintButton(c: Context) : TextView(c) {
+    private var icon: Drawable? = null
+    private var iconSize = 0
+    private var iconGap = 0
+    private var label: CharSequence = ""
+
+    fun setIcon(d: Drawable?, size: Int, gap: Int) {
+        icon = d
+        iconSize = size
+        iconGap = gap
+        render()
+    }
+
+    fun tintIcon(color: Int) {
+        icon?.setTint(color)
+        invalidate()
+    }
+
+    fun setLabel(s: CharSequence) {
+        label = s
+        render()
+    }
+
+    private fun render() {
+        val d = icon
+        if (d == null) {
+            text = label
+        } else {
+            val sb = SpannableStringBuilder()
+            val at = sb.length
+            sb.append("\u200b")
+            sb.setSpan(LeadingIconSpan(d, iconSize, iconGap), at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.append(label)
+            text = sb
+        }
+    }
+}
 
 fun Context.dp(v: Float): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
 fun Context.dp(v: Int): Int = dp(v.toFloat())
@@ -215,8 +270,12 @@ class Ui(val c: Context) {
     fun row(title: CharSequence, sub: CharSequence? = null, trailing: View? = null, onClick: (() -> Unit)? = null): LinearLayout =
         item(null, title, sub, trailing, onClick = onClick)
 
-    fun button(label: String, primary: Boolean = true, iconRes: Int? = null, onClick: () -> Unit): TextView = text(tr(label), 15.5f,
-        if (primary) C.INK else C.TEXT, F.semibold).apply {
+    fun button(label: String, primary: Boolean = true, iconRes: Int? = null, onClick: () -> Unit): TextView = GlintButton(c).apply {
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+        setTextColor(if (primary) C.INK else C.TEXT)
+        typeface = F.semibold
+        setLineSpacing(0f, 1.22f)
+        includeFontPadding = true
         gravity = Gravity.CENTER
         setPadding(dp(20), dp(16), dp(20), dp(16))
         background = GradientDrawable().apply {
@@ -226,21 +285,19 @@ class Ui(val c: Context) {
         if (iconRes != null) {
             val d = c.getDrawable(iconRes)?.mutate()
             d?.setTint(if (primary) C.INK else C.TEXT)
-            d?.setBounds(0, 0, dp(18), dp(18))
-            setCompoundDrawablesRelative(d, null, null, null)
-            compoundDrawablePadding = dp(10)
-            // center icon+text together within the pill button
-            setTextAlignment(View.TEXT_ALIGNMENT_CENTER)
+            setIcon(d, dp(18), dp(10))
         }
+        setLabel(tr(label))
         setOnClickListener { if (isEnabled) onClick() }
     }
 
     fun setButtonEnabled(b: TextView, enabled: Boolean, label: String) {
         b.isEnabled = enabled
-        b.text = tr(label)
+        val text = tr(label)
+        if (b is GlintButton) b.setLabel(text) else b.text = text
         val fg = if (enabled) C.INK else C.DIM
         b.setTextColor(fg)
-        b.compoundDrawablesRelative[0]?.setTint(fg)
+        if (b is GlintButton) b.tintIcon(fg) else b.compoundDrawablesRelative[0]?.setTint(fg)
         (b.background as GradientDrawable).setColor(if (enabled) C.TEXT else C.SURFACE_HI)
     }
 
