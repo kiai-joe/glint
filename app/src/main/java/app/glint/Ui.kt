@@ -63,7 +63,16 @@ class GlintButton(c: Context) : TextView(c) {
     private var icon: Drawable? = null
     private var iconSize = 0
     private var iconGap = 0
-    private var label: CharSequence = ""
+    private var label: CharSequence? = null
+
+    override fun setText(text: CharSequence?, type: BufferType?) {
+        // TextView's own constructor can call this before our fields exist; keep the icon later.
+        if (icon == null && label == null) {
+            super.setText(text, type)
+            return
+        }
+        setLabel(text ?: "")
+    }
 
     fun setIcon(d: Drawable?, size: Int, gap: Int) {
         icon = d
@@ -84,15 +93,16 @@ class GlintButton(c: Context) : TextView(c) {
 
     private fun render() {
         val d = icon
+        val s = label ?: ""
         if (d == null) {
-            text = label
+            super.setText(s, BufferType.NORMAL)
         } else {
             val sb = SpannableStringBuilder()
             val at = sb.length
             sb.append("\u200b")
             sb.setSpan(LeadingIconSpan(d, iconSize, iconGap), at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            sb.append(label)
-            text = sb
+            sb.append(s)
+            super.setText(sb, BufferType.SPANNABLE)
         }
     }
 }
