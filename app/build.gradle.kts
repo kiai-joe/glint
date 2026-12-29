@@ -10,8 +10,8 @@ android {
         applicationId = "com.edgelite.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 11
-        versionName = "1.5.0"
+        versionCode = 12
+        versionName = "1.5.1"
     }
 
     // Release signing comes from keystore.properties in the project folder (ignored by git), so the

@@ -69,13 +69,19 @@ no ads, and no analytics. Notification data stays on the device.
 - **Private by design** — no INTERNET permission, no telemetry, no cloud sync, and Android cloud
   backup is disabled. Use the built-in file backup to move your setup.
 - **Corners** — a second tab turns four short strips on the left and right edges (near the top and
-  the bottom) into controls. Swipe in and a tape ruler wraps around the corner for brightness
-  (with extra dim below 0), media, ring, alarm, notification and call volume, screen timeout, a
-  clock-app timer, or quieting the glows for a while; or a picker slides apps, quick tools,
-  speed-dial contacts or glowing apps through a ring in the corner. Each corner can also run one
-  thing on a tap and another on a hold (toggle back to the last level, flashlight, copy the newest
-  verification code, and more). Corners are never shown while the phone is locked, can rest in
-  landscape or in chosen apps, and can be calibrated when the phone's Back gesture takes the swipe.
+  the bottom) into controls. An interactive phone preview lets you drag a strip to move it, drag its
+  handles to resize it, and tap it to edit that corner. Swipe in and a tape ruler wraps around the
+  corner for brightness (with extra dim below 0), media, ring, alarm, notification and call volume,
+  screen timeout, a clock-app timer, or quieting the glows for a while; or a picker slides apps,
+  quick tools, speed-dial contacts or glowing apps through a ring in the corner. Each corner can
+  also run actions on a tap, hold, double-tap, or swipe up/down (toggle back to the last level,
+  flashlight, copy the newest verification code, another ruler or picker, a tool, and more).
+  Overlap warnings flag corners or glows that get in each other's way, quick presets configure all
+  four corners at once, and guided calibration suggests a safe inset when the phone's Back gesture
+  takes the swipe. Corners can pause for 15 minutes, an hour, until morning, until the next unlock,
+  or until you resume; they come back automatically while charging, after a call, or in chosen apps.
+  Step aside can keep corners off the lock screen and away from calls, typing, fullscreen video
+  and games, landscape, and chosen apps.
 - **Light and dark appearance** — follow the phone's theme or pick light or dark in Settings.
 - **English and Kiswahili** — follows the phone language or can be set manually.
 - **Screen-reader friendly** — glows, bubbles, peek-panel rows and stack cards, toggles, sliders,
