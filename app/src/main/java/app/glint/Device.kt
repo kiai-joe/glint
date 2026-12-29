@@ -271,7 +271,7 @@ object LockOverlay {
     fun explain(a: android.app.Activity) {
         Dialogs.builder(a)
             .setTitle(tr("Glows on the lock screen"))
-            .setMessage(tr("Android only lets an accessibility service draw above the lock screen. Glint uses it for that alone: it doesn't read your screen, your typing or anything else.\n\nIn the next screen, open Glint (it may be under Installed apps or Downloaded apps) and switch it on. If it's greyed out, go to App info for Glint, tap ⋮ and choose Allow restricted settings, then try again."))
+            .setMessage(tr("Android only lets an accessibility service draw above the lock screen. Glint also checks window types there so corners can step aside for the keyboard or a fullscreen app. It never reads your screen, what you type or any other content.\n\nIn the next screen, open Glint (it may be under Installed apps or Downloaded apps) and switch it on. If it's greyed out, go to App info for Glint, tap ⋮ and choose Allow restricted settings, then try again."))
             .setPositiveButton(tr("Open settings")) { _, _ -> runCatching { a.startActivity(settingsIntent()) } }
             .setNegativeButton(tr("Not now"), null)
             .show()

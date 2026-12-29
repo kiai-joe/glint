@@ -189,7 +189,7 @@ class SetupActivity : Page() {
         lock.addView(head)
         val on = LockOverlay.enabled(this)
         lock.addView(ui.dim(if (on) tr("On. Glows show right on the lock screen.")
-            else tr("An accessibility setting lets glows show above the lock screen. It reads nothing on screen."), 13.5f), lin(top = dp(8)))
+            else tr("An accessibility setting lets glows show above the lock screen and corners notice keyboard or fullscreen windows. It reads no screen content."), 13.5f), lin(top = dp(8)))
         if (!on) lock.addView(ui.button("Turn on", primary = false) { LockOverlay.explain(this) }, lin(top = dp(12)))
         body.addView(lock, lin(top = dp(26)))
 

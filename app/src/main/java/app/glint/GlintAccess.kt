@@ -10,8 +10,9 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
 
 /**
- * Glint's accessibility service. It reads nothing on screen; Android simply allows an
- * accessibility service's windows above the lock screen, so the glows stay visible there.
+ * Glint's accessibility service. Android lets an accessibility service's windows sit above the
+ * lock screen, and exposes only window types/bounds for Step aside's keyboard and fullscreen
+ * checks. Glint never reads screen content, nodes, or what is typed.
  */
 class GlintAccess : AccessibilityService() {
     companion object {
@@ -28,7 +29,7 @@ class GlintAccess : AccessibilityService() {
 
         /**
          * True when an app covers the screen with no system bars (a video, a game, a full-screen
-         * reader). Only window types are read, never window contents.
+         * reader). Only window types and bounds are read, never window contents.
          */
         fun fullscreen(): Boolean {
             val s = active ?: return false
@@ -74,6 +75,7 @@ class GlintAccess : AccessibilityService() {
         GlowController.init(this)
         LogBuffer.tag("Access", "lock-screen service connected")
         GlowController.attachAccess(this)
+        CornerController.windowsChanged()
         EdgeListener.ensureBound(this)
         Keeper.schedule(this)
         if (!watching) {
@@ -84,19 +86,28 @@ class GlintAccess : AccessibilityService() {
         }
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    /**
+     * Only window layers change here. Never read the event's text or nodes; wake a quick
+     * window-type check so Step aside reacts as the keyboard opens or closes.
+     */
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        CornerController.windowsChanged()
+    }
+
     override fun onInterrupt() {}
 
     override fun onUnbind(intent: Intent?): Boolean {
         LogBuffer.tag("Access", "lock-screen service disconnected")
         if (active === this) active = null
         GlowController.attachAccess(null)
+        CornerController.windowsChanged()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         if (active === this) active = null
         GlowController.attachAccess(null)
+        CornerController.windowsChanged()
         if (watching) { runCatching { unregisterReceiver(screen) }; watching = false }
         super.onDestroy()
     }

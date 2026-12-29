@@ -146,6 +146,7 @@ object CornerController {
             removeZones()
             if (!CornerPrefs.on || CornerPrefs.pauseActive(ctx)) { removeAwake(); setDim(0) }
             if (!Waker.interactive(ctx)) { LogBuffer.tag("Corners", "rebuild: screen off"); return@post }
+            hiddenByRule = ruleReason() != null
             val why = hiddenReason()
             if (why == null) for (c in Corners.all()) if (c.enabled) addZone(c)
             // Android says "unlocked" a moment before the lock screen has actually gone, so a
@@ -196,6 +197,22 @@ object CornerController {
     }
 
     // ---------------------------------------------------------------- resting rules and app poll
+
+    private val windowCheck = Runnable {
+        if (!::ctx.isInitialized || !CornerPrefs.on) return@Runnable
+        val hideRule = ruleReason() != null
+        if (hideRule != hiddenByRule) {
+            hiddenByRule = hideRule
+            rebuild()
+        }
+    }
+
+    /** Called from accessibility window-change events and service connect/disconnect. */
+    fun windowsChanged() {
+        if (!::ctx.isInitialized) return
+        main.removeCallbacks(windowCheck)
+        main.postDelayed(windowCheck, 60)
+    }
 
     private val statePoll = object : Runnable {
         override fun run() {

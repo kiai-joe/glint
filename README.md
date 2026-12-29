@@ -93,8 +93,9 @@ no ads, and no analytics. Notification data stays on the device.
 - **Notification access** — required to receive notification events.
 - **Draw over other apps** — used for the edge glow, peek panel, and bubbles. The accessibility
   service can stand in while it is enabled.
-- **Accessibility service** — optional, recommended for lock-screen glows. It is used only to draw
-  above the lock screen; Glint does not read screen content, typing, or accessibility events.
+- **Accessibility service** — optional, recommended for lock-screen glows and used for Corners'
+  keyboard/fullscreen Step aside checks. It draws above the lock screen and reads only window types
+  and bounds; Glint never reads screen content, text, nodes, or what you type.
 - **Usage access** — optional, only for “Quiet while using”.
 - **Battery optimisation exemption** — optional, for phones that pause background apps.
 - **Full-screen notifications** — optional, used as the fallback route for the lock-screen view;
@@ -116,8 +117,9 @@ No root access is required.
   when you explicitly export one, and they contain your configuration, not notification content.
 - Replies are sent back to the originating app through its own notification action. Glint does not
   send them anywhere else.
-- The accessibility service exists only to draw over the lock screen. Glint's
-  `onAccessibilityEvent` handler intentionally does nothing.
+- The accessibility service draws over the lock screen and lets Corners' Step aside rules notice
+  whether a keyboard or fullscreen window is open. Glint's `onAccessibilityEvent` handler never
+  reads event text or screen nodes; it only wakes a check of window types and bounds.
 
 ## Permissions
 
@@ -125,7 +127,7 @@ No root access is required.
 | --- | --- | --- |
 | Notification access | Receive notification posts, updates, removals, and reply actions | Yes |
 | Draw over other apps | Draw the glow, peek panel, and bubbles | Yes, unless the accessibility service is enabled |
-| Accessibility service | Draw glows above the lock screen | Optional |
+| Accessibility service | Draw glows above the lock screen and detect keyboard/fullscreen window types for Step aside | Optional |
 | Usage access | Detect the foreground app for “Quiet while using” | Optional |
 | Ignore battery optimisations | Ask Android not to pause Glint in the background | Optional |
 | Post notifications / full-screen intents | Show the fallback lock-screen view and dim wake screen | Optional |
@@ -199,8 +201,8 @@ at your keystore; without a valid keystore the release APK is unsigned.
    lock-screen support, corners and privacy.
 2. On the Permissions screen, grant **Notification access**.
 3. Grant **Draw over other apps**.
-4. Optionally enable the **Glint lock screen glows** accessibility service, usage access, and a
-   battery-optimisation exemption.
+4. Optionally enable the **Glint lock screen glows** accessibility service (also used for Corner
+   Step aside keyboard/fullscreen detection), usage access, and a battery-optimisation exemption.
 5. Add an app or create a group, adjust its glow, and use **Try it on this phone** to preview it.
 
 ## How it works
@@ -212,7 +214,7 @@ at your keystore; without a valid keystore the release APK is unsigned.
 | `Rules` | Quiet hours, per-glow filters, and wake gating |
 | `GlowController` | Owns overlay windows, glow animation, peek panels, bubbles, drag/dock, and lock-screen gating |
 | `GlowLayout` | Pure, unit-tested glow segment layout, overlap sharing, and peek-panel placement |
-| `GlintAccess` | Accessibility service used only as a window manager for drawing above the lock screen |
+| `GlintAccess` | Accessibility service for lock-screen drawing and window-type checks (keyboard/fullscreen); never reads screen content |
 | `LockActivity` / `LockView` | Full-screen clock-and-glow view, dim screen wake, and unlock-before-reading flow |
 | `Keeper` / `KeeperJob` / `KeeperBoot` | Reconnects the listener after disconnects, reboots, and app updates |
 | `Store` / `Glow` | App/group configuration, validation, and persistence |

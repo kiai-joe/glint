@@ -325,7 +325,7 @@ class CornerChooseActivity : Page() {
                     "Corners step aside when an app hides the system bars.",
                     "Corners stay on in fullscreen apps.",
                     read = { CornerPrefs.restFullscreen }, write = { CornerPrefs.restFullscreen = it; CornerController.rebuild() }))
-                add(ui.note("Keyboard and fullscreen detection uses Glint's lock-screen service. Calls work without it."))
+                add(ui.note("Keyboard and fullscreen detection uses Glint's accessibility service, which checks window types only. Calls and landscape work without it."))
             }, lin(top = dp(16)))
             root.addView(ui.section("In these apps"))
             root.addView(ui.dim("While one of these apps is on screen, corners step out of the way. Handy for the camera, games and drawing apps.", 13.5f),

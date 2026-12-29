@@ -4,5 +4,5 @@
     <string name="listener_label">Glint edge lighting</string>
     <string name="tile_label">Pause glows</string>
     <string name="access_label">Glint lock screen glows</string>
-    <string name="access_desc">Lets Glint show your glows over the lock screen. Glint doesn\'t read your screen, what you type or any other content; Android simply allows an accessibility service to draw above the lock screen.</string>
+    <string name="access_desc">Lets Glint show your glows over the lock screen and lets corners step aside for the keyboard or fullscreen apps. Glint checks only window types, never your screen, what you type or any other content.</string>
 </resources>

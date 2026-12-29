@@ -520,7 +520,7 @@ class SettingsActivity : Page() {
             lockAction.text = tr(if (on) "On" else "Turn on")
             lockAction.setTextColor(if (on) C.OK else C.ACCENT)
             lockSub?.text = tr(if (on) "Glows sit right on your lock screen. Tap one to unlock and read it."
-                else "Uses an accessibility switch that only draws; it doesn't read your screen.")
+                else "Uses an accessibility switch to draw and check window types; it doesn't read your screen or typing.")
         }
         l.add(toggleItem(R.drawable.lc_lock, "Glow on the lock screen",
             "Lit glows show while the phone is locked.",

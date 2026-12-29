@@ -412,8 +412,8 @@ private val SW: Map<String, String> = mapOf(
     "Turn on Glint in Accessibility settings. Without it Glint shows its own dark screen instead, which some phones block." to
         "Washa Glint kwenye mipangilio ya Ufikivu. Bila hiyo, Glint huonyesha skrini yake nyeusi badala yake, ambayo baadhi ya simu huizuia.",
     "Glows on the lock screen" to "Mwangaza kwenye skrini iliyofungwa",
-    "Android only lets an accessibility service draw above the lock screen. Glint uses it for that alone: it doesn't read your screen, your typing or anything else.\n\nIn the next screen, open Glint (it may be under Installed apps or Downloaded apps) and switch it on. If it's greyed out, go to App info for Glint, tap ⋮ and choose Allow restricted settings, then try again." to
-        "Android huruhusu huduma ya ufikivu pekee kuchora juu ya skrini iliyofungwa. Glint huitumia kwa hilo tu: haisomi skrini yako, unachoandika wala kitu kingine.\n\nKwenye skrini inayofuata, fungua Glint (huenda iko chini ya Programu zilizosakinishwa au Programu zilizopakuliwa) kisha uiwashe. Ikiwa imefifia, nenda kwenye Maelezo ya programu ya Glint, gusa ⋮ na uchague Ruhusu mipangilio iliyozuiliwa, kisha ujaribu tena.",
+    "Android only lets an accessibility service draw above the lock screen. Glint also checks window types there so corners can step aside for the keyboard or a fullscreen app. It never reads your screen, what you type or any other content.\n\nIn the next screen, open Glint (it may be under Installed apps or Downloaded apps) and switch it on. If it's greyed out, go to App info for Glint, tap ⋮ and choose Allow restricted settings, then try again." to
+        "Android huruhusu huduma ya ufikivu pekee kuchora juu ya skrini iliyofungwa. Glint pia hukagua aina za madirisha hapo ili pembe ziweze kujiweka kando kwa kibodi au programu ya skrini nzima. Kamwe haisomi skrini yako, unachoandika wala maudhui mengine.\n\nKwenye skrini inayofuata, fungua Glint (huenda iko chini ya Programu zilizosakinishwa au Programu zilizopakuliwa) kisha uiwashe. Ikiwa imefifia, nenda kwenye Maelezo ya programu ya Glint, gusa ⋮ na uchague Ruhusu mipangilio iliyozuiliwa, kisha ujaribu tena.",
     "Not now" to "Si sasa",
     "Your glows show right on the lock screen." to "Mwangaza wako unaonekana moja kwa moja kwenye skrini iliyofungwa.",
     "Turn on Glint in Accessibility settings so glows can show on the lock screen. It reads nothing on screen." to
@@ -763,7 +763,7 @@ private val SW: Map<String, String> = mapOf(
     "Short, gentle ticks and clicks." to "Midundo na mibofyo mifupi na laini.",
     "Lock screen" to "Skrini iliyofungwa",
     "Glows sit right on your lock screen. Tap one to unlock and read it." to "Miale hukaa moja kwa moja kwenye skrini iliyofungwa. Gusa mmoja ufungue simu na kuusoma.",
-    "Uses an accessibility switch that only draws; it doesn't read your screen." to "Hutumia swichi ya ufikivu inayochora tu; haisomi skrini yako.",
+    "Uses an accessibility switch to draw and check window types; it doesn't read your screen or typing." to "Hutumia swichi ya ufikivu kuchora na kukagua aina za madirisha; haisomi skrini yako wala unachoandika.",
     "Screen off" to "Skrini ikiwa imezimwa",
     "Running in the background" to "Kufanya kazi chinichini",
     "Saves your glows, groups, corners and settings to a file you choose. Nothing is uploaded." to "Huhifadhi miale, vikundi, pembe na mipangilio yako kwenye faili unayochagua. Hakuna kinachopakiwa mtandaoni.",
@@ -773,7 +773,7 @@ private val SW: Map<String, String> = mapOf(
     "No battery limits" to "Bila vikwazo vya betri",
     "Android has restricted Glint in the background. Allow unrestricted battery use." to "Android imezuia Glint chinichini. Ruhusu matumizi ya betri bila kikomo.",
     "Some phones put background apps to sleep. Without limits, glows arrive on time." to "Baadhi ya simu huzilaza programu za chinichini. Bila vikwazo, miale hufika kwa wakati.",
-    "An accessibility setting that lets glows sit above the lock screen. It reads nothing on screen." to "Mpangilio wa ufikivu unaoruhusu miale ikae juu ya skrini iliyofungwa. Hausomi chochote kwenye skrini.",
+    "An accessibility setting that lets glows sit above the lock screen and lets corners notice the keyboard or a fullscreen app. It reads no screen content." to "Mpangilio wa ufikivu unaoruhusu miale ikae juu ya skrini iliyofungwa na kuruhusu pembe kutambua kibodi au programu ya skrini nzima. Hausomi maudhui yoyote ya skrini.",
     "Wake the screen" to "Washa skrini",
     "Lets Glint light the screen dimly when something arrives while it's off." to "Huruhusu Glint iwashe skrini kwa mwanga hafifu kitu kinapofika ikiwa imezimwa.",
     "Tells Glint which app is in front, for \"Quiet while using\" and corners that step aside in chosen apps." to "Huiambia Glint programu iliyo mbele, kwa ajili ya \"Kimya unapotumia\" na pembe zinazojiweka kando kwenye programu ulizochagua.",
@@ -811,7 +811,7 @@ private val SW: Map<String, String> = mapOf(
     "Glint draws a thin light on the edge of the screen, over whatever app you're using. It never covers what you're doing or takes your taps." to "Glint huchora mwanga mwembamba kwenye ukingo wa skrini, juu ya programu yoyote unayotumia. Haifuniki unachofanya wala kuchukua miguso yako.",
     "Optional" to "Si lazima",
     "On. Glows show right on the lock screen." to "Imewashwa. Miale huonekana moja kwa moja kwenye skrini iliyofungwa.",
-    "An accessibility setting lets glows show above the lock screen. It reads nothing on screen." to "Mpangilio wa ufikivu huruhusu miale ionekane juu ya skrini iliyofungwa. Hausomi chochote kwenye skrini.",
+    "An accessibility setting lets glows show above the lock screen and corners notice keyboard or fullscreen windows. It reads no screen content." to "Mpangilio wa ufikivu huruhusu miale ionekane juu ya skrini iliyofungwa na pembe kutambua madirisha ya kibodi au skrini nzima. Hausomi maudhui yoyote ya skrini.",
     "Allow display over other apps" to "Ruhusu kuonekana juu ya programu nyingine",
     "Pick your first apps" to "Chagua programu zako za kwanza",
     "Each one gets its own colour and a spot on the edge. You can change both, or add more, any time." to "Kila moja inapata rangi yake na nafasi ukingoni. Unaweza kubadilisha vyote, au kuongeza zaidi, wakati wowote.",

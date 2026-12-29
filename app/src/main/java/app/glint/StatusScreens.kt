@@ -51,8 +51,10 @@ object Perms {
             else "Some phones put background apps to sleep. Without limits, glows arrive on time.", bat.ok, true) {
             SettingsActions.fixReliability(it)
         }
+        val needLockWindows = CornerPrefs.on && (CornerPrefs.restKeyboard || CornerPrefs.restFullscreen)
         out += Perm("lock", Level.RECOMMENDED, R.drawable.lc_lock, "Show glows over the lock screen",
-            "An accessibility setting that lets glows sit above the lock screen. It reads nothing on screen.", access, Prefs.lockGlow) {
+            "An accessibility setting that lets glows sit above the lock screen and lets corners notice the keyboard or a fullscreen app. It reads no screen content.",
+            access, Prefs.lockGlow || needLockWindows) {
             LockOverlay.explain(it)
         }
         out += Perm("wake", Level.RECOMMENDED, R.drawable.lc_sun, "Wake the screen",
