@@ -89,6 +89,10 @@ class BackupTest {
         assertNull(Backup.parse(backup(g, settings = """{"last_brightness":101}""")))
         assertNull(Backup.parse(backup(g, settings = """{"tab":3}""")))
         assertNotNull(Backup.parse(backup(g, settings = """{"tab":2}""")))
+        assertNull(Backup.parse(backup(g, settings = """{"corner_resume_charge":"yes"}""")))
+        assertNull(Backup.parse(backup(g, settings = """{"corner_rest_fullscreen":"yes"}""")))
+        assertNotNull(Backup.parse(backup(g, settings = """{"corner_rest_fullscreen":true,"corner_resume_after_call":false,"corner_rest_locked":true}""")))
+        assertNull(Backup.parse(backup(g, settings = """{"corner_rest_locked":"no"}""")))
     }
 
     @Test

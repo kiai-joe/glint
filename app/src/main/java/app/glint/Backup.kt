@@ -40,7 +40,9 @@ object Backup {
         // corners
         "corners" to "s", "corners_on" to "b", "corners_paused" to "b", "corner_hints" to "b", "hint_color" to "i",
         "hint_alpha" to "i", "extra_dim" to "b", "corner_landscape" to "b", "corner_haptic" to "b",
-        "corner_off_apps" to "set", "corners_intro" to "b", "tab" to "i"
+        "corner_off_apps" to "set", "corners_intro" to "b", "tab" to "i",
+        "corner_rest_locked" to "b", "corner_rest_calls" to "b", "corner_rest_keyboard" to "b", "corner_rest_fullscreen" to "b",
+        "corner_resume_charge" to "b", "corner_resume_after_call" to "b", "corner_resume_apps" to "set"
     )
 
     /** Corners remember the last brightness/volume level per action under `last_<act.id>`. */
@@ -248,6 +250,7 @@ object Backup {
         // Timed pauses are transient and never travel in a backup; don't let an old timer
         // immediately undo a restored paused/resumed state.
         e.putLong("paused_until", 0L)
+        e.putLong("corner_paused_until", 0L)
         e.apply()
         Store.replaceAll(p.glows)
         Corners.reload()

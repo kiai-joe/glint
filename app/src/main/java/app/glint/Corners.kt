@@ -1,5 +1,9 @@
 package app.glint
 
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -67,8 +71,8 @@ object Corners {
     data class Contact(val name: String, val number: String)
 
     /**
-     * Tap and hold: "none", "ruler" (opens the swipe action), "toggle" (toggle back),
-     * or "tool:<id>".
+     * A gesture can be "none", "ruler" (opens this corner's swipe action), "toggle" (toggle back),
+     * "act:<id>" (open another swipe action), or "tool:<id>".
      */
     data class Corner(
         val id: Int,
@@ -89,11 +93,15 @@ object Corners {
         val tools: List<String> = listOf("flashlight", "sound", "rotate", "play", "wifi", "bluetooth", "airplane"),
         val contacts: List<Contact> = emptyList(),
         /** Calibration result: 0 untested, 1 works, -1 Back took it. */
-        val tested: Int = 0
+        val tested: Int = 0,
+        val doubleTap: String = "none",
+        val swipeUp: String = "none",
+        val swipeDown: String = "none"
     ) {
         fun toJson(): JSONObject = JSONObject()
             .put("id", id).put("enabled", enabled).put("act", act.id).put("swipe", swipe)
             .put("tap", tap).put("hold", hold)
+            .put("doubleTap", doubleTap).put("swipeUp", swipeUp).put("swipeDown", swipeDown)
             .put("offset", offset.toDouble()).put("length", length.toDouble())
             .put("width", width).put("inset", inset)
             .put("apps", JSONArray(apps)).put("tools", JSONArray(tools))
@@ -127,7 +135,11 @@ object Corners {
                 if (tools.any { Tool.of(it) == null }) return null
                 val tap = o.optString("tap", "none")
                 val hold = o.optString("hold", "none")
-                if (!gestureOk(tap) || !gestureOk(hold)) return null
+                val doubleTap = o.optString("doubleTap", "none")
+                val swipeUp = o.optString("swipeUp", "none")
+                val swipeDown = o.optString("swipeDown", "none")
+                if (!gestureOk(tap) || !gestureOk(hold) || !gestureOk(doubleTap) ||
+                    !gestureOk(swipeUp) || !gestureOk(swipeDown)) return null
                 val ca = o.optJSONArray("contacts") ?: JSONArray()
                 val contacts = ArrayList<Contact>()
                 for (i in 0 until ca.length()) {
@@ -140,12 +152,15 @@ object Corners {
                     id, o.optBoolean("enabled", true), act, o.optBoolean("swipe", true), tap, hold,
                     offset.toFloat(), length.toFloat(), width, inset,
                     strings("apps") ?: return null, tools, contacts.take(MAX_CONTACTS),
-                    o.optInt("tested", 0).coerceIn(-1, 1)
+                    o.optInt("tested", 0).coerceIn(-1, 1),
+                    doubleTap, swipeUp, swipeDown
                 )
             }
 
-            private fun gestureOk(g: String) =
-                g == "none" || g == "ruler" || g == "toggle" || (g.startsWith("tool:") && Tool.of(g.removePrefix("tool:")) != null)
+            private fun gestureOk(g: String): Boolean =
+                g == "none" || g == "ruler" || g == "toggle" ||
+                    (g.startsWith("tool:") && Tool.of(g.removePrefix("tool:")) != null) ||
+                    (g.startsWith("act:") && Act.values().any { it.id == g.removePrefix("act:") })
         }
     }
 
@@ -183,6 +198,104 @@ object Corners {
     }
 
     fun reset(id: Int) = save(Corner.defaults(id).copy(enabled = get(id).enabled))
+
+    /** Saves all four corners in one change, used by presets and bulk calibration. */
+    fun saveAll(list: List<Corner>) {
+        val byId = list.associateBy { it.id }
+        val next = IDS.map { byId[it] ?: get(it) }
+        Prefs.raw().edit().putString("corners", JSONArray(next.map { it.toJson() }).toString()).apply()
+        cache = next
+        changed()
+    }
+
+    /** True when two corners on the same side would grab the same touch area. */
+    fun overlaps(a: Corner, b: Corner): Boolean {
+        if (a.id == b.id || !a.enabled || !b.enabled) return false
+        if (isLeft(a.id) != isLeft(b.id)) return false
+        val a0 = if (isTop(a.id)) a.offset else 1f - a.offset - a.length
+        val b0 = if (isTop(b.id)) b.offset else 1f - b.offset - b.length
+        if (a0 + a.length <= b0 || b0 + b.length <= a0) return false
+        // If one is pulled well away from the physical edge they can share the same span.
+        return maxOf(a.inset, b.inset) < minOf(a.inset + a.width, b.inset + b.width)
+    }
+
+    fun overlapPairs(list: List<Corner> = all()): List<Pair<Corner, Corner>> {
+        val out = ArrayList<Pair<Corner, Corner>>()
+        for (i in list.indices) for (j in i + 1 until list.size) {
+            if (overlaps(list[i], list[j])) out.add(list[i] to list[j])
+        }
+        return out
+    }
+
+    /** The next inset to try after Android Back took a swipe. */
+    fun nextInset(current: Int): Int {
+        val steps = intArrayOf(16, 24, 32, 40, 48, 56, 60)
+        return steps.firstOrNull { it > current } ?: 60
+    }
+
+    /** What a gesture row can be set to: nothing, this action, toggle back, any action or tool. */
+    fun gestureChoices(c: Corner): List<String> {
+        val out = mutableListOf("none", "ruler")
+        if (c.act == Act.BRIGHTNESS || c.act.volume) out.add("toggle")
+        Act.values().forEach { a -> if (a != c.act) out.add("act:" + a.id) }
+        Tool.values().forEach { out.add("tool:" + it.id) }
+        return out
+    }
+
+    fun gestureSub(g: String, c: Corner): String = when {
+        g == "ruler" -> if (c.act.picker) "Shows the picker. Drag to choose, lift to open." else "Shows the ruler. Drag to change, lift to set."
+        g == "toggle" -> toggleSub(c.act)
+        g.startsWith("act:") -> {
+            val a = Act.of(g.removePrefix("act:"))
+            if (a.picker) "Shows the picker. Drag to choose, lift to open." else "Shows the ruler. Drag to change, lift to set."
+        }
+        g.startsWith("tool:") -> Tool.of(g.removePrefix("tool:"))?.sub ?: ""
+        else -> "Does nothing"
+    }
+
+    /** The quick presets on the Corners tab. */
+    enum class Preset(val title: String) {
+        RIGHT("Right-handed"),
+        LEFT("Left-handed"),
+        BACK_SAFE("Back-gesture friendly"),
+        MUSIC("Music"),
+        MINIMAL("Minimal")
+    }
+
+    /** Presets change which corners are on, their gestures and safe insets; picks stay on each corner. */
+    fun preset(p: Preset, current: List<Corner> = all()): List<Corner> {
+        val old = current.associateBy { it.id }
+        val base = { id: Int -> old[id] ?: Corner.defaults(id) }
+        fun clean(c: Corner, enabled: Boolean) = c.copy(
+            enabled = enabled, swipe = true, tap = "ruler", hold = "none",
+            doubleTap = "none", swipeUp = "none", swipeDown = "none", tested = 0
+        )
+        return when (p) {
+            Preset.RIGHT -> IDS.map { id ->
+                if (id == TR || id == BR) clean(base(id), true) else base(id).copy(enabled = false)
+            }
+            Preset.LEFT -> IDS.map { id ->
+                if (id == TL || id == BL) clean(base(id), true) else base(id).copy(enabled = false)
+            }
+            Preset.BACK_SAFE -> IDS.map { id ->
+                clean(base(id), true).copy(inset = maxOf(base(id).inset, 24))
+            }
+            Preset.MUSIC -> IDS.map { id ->
+                when (id) {
+                    TR -> clean(base(TR), true)
+                    BR -> clean(base(BR), true).copy(
+                        act = Act.TOOLS, offset = 0.16f, inset = maxOf(base(BR).inset, 24),
+                        tools = listOf("play", "next", "prev", "sound"), hold = "tool:play"
+                    )
+                    else -> base(id).copy(enabled = false)
+                }
+            }
+            Preset.MINIMAL -> IDS.map { id ->
+                if (id == TL) clean(base(TL), true).copy(length = 0.08f, hold = "toggle")
+                else base(id).copy(enabled = false)
+            }
+        }
+    }
 
     /** For backups: a list of four valid corners, or null. */
     fun parse(text: String): List<Corner>? {
@@ -226,6 +339,10 @@ object Corners {
         g == "none" -> "Nothing"
         g == "ruler" -> "Shows it"
         g == "toggle" -> "Toggle back"
+        g.startsWith("act:") -> {
+            val a = Act.of(g.removePrefix("act:"))
+            "Open " + a.title
+        }
         else -> Tool.of(g.removePrefix("tool:"))?.title ?: "Nothing"
     }
 
@@ -238,17 +355,74 @@ object CornerPrefs {
     /** Every persistent corner setting; `last_<action>` remembered levels are covered by prefix. */
     internal val BACKUP_KEYS = setOf(
         "corners", "corners_on", "corners_paused", "corner_hints", "hint_color", "hint_alpha",
-        "extra_dim", "corner_landscape", "corner_haptic", "corner_off_apps", "corners_intro", "tab"
+        "extra_dim", "corner_landscape", "corner_off_apps", "corner_haptic", "corners_intro", "tab",
+        "corner_rest_locked", "corner_rest_calls", "corner_rest_keyboard", "corner_rest_fullscreen",
+        "corner_resume_charge", "corner_resume_after_call", "corner_resume_apps"
     )
+
+    /** Sentinel for "paused until the next unlock" in [pausedUntil]. */
+    const val PAUSE_UNLOCK = -1L
 
     private val sp get() = Prefs.raw()
     var on: Boolean get() = sp.getBoolean("corners_on", false); set(v) = sp.edit().putBoolean("corners_on", v).apply()
     var paused: Boolean get() = sp.getBoolean("corners_paused", false); set(v) = sp.edit().putBoolean("corners_paused", v).apply()
+    /** When a timed pause ends (wall-clock millis), [PAUSE_UNLOCK], or 0 for "until I resume". */
+    var pausedUntil: Long get() = sp.getLong("corner_paused_until", 0L); set(v) = sp.edit().putLong("corner_paused_until", v).apply()
+    var restLandscape: Boolean get() = sp.getBoolean("corner_landscape", false); set(v) = sp.edit().putBoolean("corner_landscape", v).apply()
+    var restLocked: Boolean get() = sp.getBoolean("corner_rest_locked", true); set(v) = sp.edit().putBoolean("corner_rest_locked", v).apply()
+    var restCalls: Boolean get() = sp.getBoolean("corner_rest_calls", true); set(v) = sp.edit().putBoolean("corner_rest_calls", v).apply()
+    var restKeyboard: Boolean get() = sp.getBoolean("corner_rest_keyboard", true); set(v) = sp.edit().putBoolean("corner_rest_keyboard", v).apply()
+    var restFullscreen: Boolean get() = sp.getBoolean("corner_rest_fullscreen", true); set(v) = sp.edit().putBoolean("corner_rest_fullscreen", v).apply()
+    var resumeCharging: Boolean get() = sp.getBoolean("corner_resume_charge", false); set(v) = sp.edit().putBoolean("corner_resume_charge", v).apply()
+    var resumeAfterCall: Boolean get() = sp.getBoolean("corner_resume_after_call", false); set(v) = sp.edit().putBoolean("corner_resume_after_call", v).apply()
+    var resumeApps: Set<String>
+        get() = sp.getStringSet("corner_resume_apps", emptySet())?.toSet() ?: emptySet()
+        set(v) = sp.edit().putStringSet("corner_resume_apps", HashSet(v)).apply()
+
+    fun pauseUntil(at: Long) {
+        if (at == PAUSE_UNLOCK) { paused = true; pausedUntil = PAUSE_UNLOCK; return }
+        if (at in 1..System.currentTimeMillis()) { clearPause(); return }
+        paused = true
+        pausedUntil = at.coerceAtLeast(0L)
+    }
+
+    fun clearPause() { paused = false; pausedUntil = 0L }
+
+    /** True while the pause is actually holding corners back (without changing saved state). */
+    fun pauseActive(c: Context): Boolean {
+        if (!paused) return false
+        val until = pausedUntil
+        if (until == PAUSE_UNLOCK) return true
+        if (until > 0 && System.currentTimeMillis() >= until) return false
+        if (resumeCharging && charging(c)) return false
+        val apps = resumeApps
+        if (apps.isNotEmpty() && Quiet.hasAccess(c)) {
+            val fg = runCatching { Quiet.foreground(c) }.getOrNull()
+            if (fg != null && fg in apps) return false
+        }
+        return true
+    }
+
+    /** Clears a paused state that a timer, charger or chosen app has already ended. */
+    fun settlePause(c: Context): Boolean {
+        if (paused && !pauseActive(c)) { clearPause(); return true }
+        return false
+    }
+
+    fun charging(c: Context): Boolean = runCatching {
+        val i = c.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        (i?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+    }.getOrDefault(false)
+
+    fun pauseLabel(c: Context, until: Long = pausedUntil): String = when {
+        until == PAUSE_UNLOCK -> tr("Paused until unlock")
+        until > 0 -> trf("Paused until %s", SettingsActions.clockAt(c, until))
+        else -> tr("Paused")
+    }
     var hints: Boolean get() = sp.getBoolean("corner_hints", true); set(v) = sp.edit().putBoolean("corner_hints", v).apply()
     var hintColor: Int get() = sp.getInt("hint_color", 0).coerceIn(0, 3); set(v) = sp.edit().putInt("hint_color", v).apply()
     var hintAlpha: Int get() = sp.getInt("hint_alpha", 60).coerceIn(10, 100); set(v) = sp.edit().putInt("hint_alpha", v).apply()
     var extraDim: Boolean get() = sp.getBoolean("extra_dim", true); set(v) = sp.edit().putBoolean("extra_dim", v).apply()
-    var restLandscape: Boolean get() = sp.getBoolean("corner_landscape", false); set(v) = sp.edit().putBoolean("corner_landscape", v).apply()
     var haptics: Boolean get() = sp.getBoolean("corner_haptic", true); set(v) = sp.edit().putBoolean("corner_haptic", v).apply()
     var offApps: Set<String>
         get() = sp.getStringSet("corner_off_apps", emptySet())?.toSet() ?: emptySet()

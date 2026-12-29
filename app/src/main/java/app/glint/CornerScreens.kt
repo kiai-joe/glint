@@ -75,10 +75,7 @@ class CornerEditActivity : Page() {
             } else a.title
             acts.add(ui.item(cornerIcon(a.icon), title, a.sub, dot) {
                 if (a == corner.act) return@item
-                var next = corner.copy(act = a)
-                if (next.tap == "toggle" && a != Corners.Act.BRIGHTNESS && !a.volume) next = next.copy(tap = "none")
-                if (next.hold == "toggle" && a != Corners.Act.BRIGHTNESS && !a.volume) next = next.copy(hold = "none")
-                save(next)
+                save(fixGestures(corner.copy(act = a), a))
             })
         }
         body.addView(acts)
@@ -90,7 +87,11 @@ class CornerEditActivity : Page() {
         g.add(toggleItem(null, "Swipe in", trf("Opens %s", tr(c.act.title).lowercase(L.locale())), "Swipes are ignored on this corner",
             read = { corner.swipe }, write = { save(corner.copy(swipe = it)) }))
         g.add(gestureRow("Tap", c.tap) { save(corner.copy(tap = it)) })
+        g.add(gestureRow("Double-tap", c.doubleTap) { save(corner.copy(doubleTap = it)) })
         g.add(gestureRow("Hold", c.hold) { save(corner.copy(hold = it)) })
+        g.add(gestureRow("Swipe up", c.swipeUp) { save(corner.copy(swipeUp = it)) })
+        g.add(gestureRow("Swipe down", c.swipeDown) { save(corner.copy(swipeDown = it)) })
+        g.add(ui.note("Each gesture can open this swipe action, another ruler or picker, toggle brightness or volume, or run any tool."))
         body.addView(g)
 
         // where it sits
@@ -191,38 +192,54 @@ class CornerEditActivity : Page() {
         }
     }
 
-    private fun gestureChoices(): List<String> {
-        val out = mutableListOf("none", "ruler")
-        if (corner.act == Corners.Act.BRIGHTNESS || corner.act.volume) out.add("toggle")
-        Corners.Tool.values().forEach { out.add("tool:" + it.id) }
-        return out
-    }
-
-    private fun gestureSub(g: String): String = when {
-        g == "ruler" -> tr(if (corner.act.picker) "Shows the picker. Drag to choose, lift to open." else "Shows the ruler. Drag to change, lift to set.")
-        g == "toggle" -> tr(Corners.toggleSub(corner.act))
-        g.startsWith("tool:") -> Corners.Tool.of(g.removePrefix("tool:"))?.let { tr(it.sub) } ?: ""
-        else -> tr("Does nothing")
+    private fun fixGestures(c: Corners.Corner, act: Corners.Act): Corners.Corner {
+        fun clean(g: String): String = when {
+            g == "toggle" && act != Corners.Act.BRIGHTNESS && !act.volume -> "none"
+            g.startsWith("act:") && g.removePrefix("act:") == act.id -> "ruler"
+            else -> g
+        }
+        return c.copy(
+            act = act, tap = clean(c.tap), hold = clean(c.hold),
+            doubleTap = clean(c.doubleTap), swipeUp = clean(c.swipeUp), swipeDown = clean(c.swipeDown)
+        )
     }
 
     private fun gestureRow(title: String, value: String, set: (String) -> Unit): View {
         val v = ui.text(tr(Corners.gestureTitle(value)), 14f, C.ACCENT, F.medium).apply { setPadding(dp(10), 0, dp(4), 0) }
-        return ui.item(null, title, gestureSub(value), ui.hbox().apply { addView(v); addView(ui.chevron()) }) {
-            val choices = gestureChoices()
-            val names = choices.map { tr(Corners.gestureTitle(it)) }.toTypedArray()
-            Dialogs.builder(this)
-                .setTitle(tr(title))
-                .setSingleChoiceItems(names, choices.indexOf(value).coerceAtLeast(0)) { d, which ->
-                    set(choices[which]); d.dismiss()
-                }
-                .setNegativeButton(tr("Cancel"), null)
-                .show()
+        return ui.item(null, title, tr(Corners.gestureSub(value, corner)), ui.hbox().apply { addView(v); addView(ui.chevron()) }) {
+            val choices = Corners.gestureChoices(corner)
+            if (value !in choices) {
+                // A gesture saved on another action can stay valid until it is changed.
+                val names = (listOf(value) + choices).map { tr(Corners.gestureTitle(it)) }.toTypedArray()
+                val all = listOf(value) + choices
+                Dialogs.builder(this)
+                    .setTitle(tr(title))
+                    .setSingleChoiceItems(names, 0) { d, which -> set(all[which]); d.dismiss() }
+                    .setNegativeButton(tr("Cancel"), null)
+                    .show()
+            } else {
+                val names = choices.map { tr(Corners.gestureTitle(it)) }.toTypedArray()
+                Dialogs.builder(this)
+                    .setTitle(tr(title))
+                    .setSingleChoiceItems(names, choices.indexOf(value)) { d, which ->
+                        set(choices[which]); d.dismiss()
+                    }
+                    .setNegativeButton(tr("Cancel"), null)
+                    .show()
+            }
         }
     }
 
-    /** A glow on the same side that shares this corner's spot. */
+    /** A glow or another corner on the same side that shares this corner's spot. */
     private fun overlapWarning(c: Corners.Corner): String? {
         if (!c.enabled) return null
+        val out = ArrayList<String>()
+        for ((a, b) in Corners.overlapPairs()) {
+            if (a.id == c.id || b.id == c.id) {
+                val other = if (a.id == c.id) b else a
+                out.add(trf("This corner overlaps %s. Move one of them so both can be reached.", tr(Corners.name(other.id))))
+            }
+        }
         val left = Corners.isLeft(id)
         val a0 = if (Corners.isTop(id)) c.offset else 1f - c.offset - c.length
         val a1 = a0 + c.length
@@ -232,9 +249,9 @@ class CornerEditActivity : Page() {
             if (e != (if (left) 0 else 1)) continue
             val s = g.position * (1f - g.length)
             if (s < a1 && s + g.length > a0)
-                return trf("Your %s glow sits inside this corner. Move the glow or the corner so both can be reached.", g.label)
+                out.add(trf("Your %s glow sits inside this corner. Move the glow or the corner so both can be reached.", g.label))
         }
-        return null
+        return if (out.isEmpty()) null else out.joinToString("\n")
     }
 
     @Deprecated("Deprecated in Java")
@@ -264,11 +281,13 @@ class CornerChooseActivity : Page() {
         const val APPS = 0
         const val TOOLS = 1
         const val OFF_APPS = 2
+        const val RESUME_APPS = 3
         fun intent(c: Context, mode: Int, id: Int) = Intent(c, CornerChooseActivity::class.java).putExtra("mode", mode).putExtra("id", id)
     }
 
     private var mode = APPS
     private var id = 0
+    private val chooser get() = mode == OFF_APPS || mode == RESUME_APPS
     private lateinit var onCorner: Card
     private lateinit var more: Card
     private lateinit var access: Card
@@ -280,17 +299,42 @@ class CornerChooseActivity : Page() {
         mode = intent.getIntExtra("mode", APPS)
         id = intent.getIntExtra("id", 0).coerceIn(0, 3)
         val root = ui.vbox()
-        root.addView(ui.back(this, title = tr(when (mode) { APPS -> "Choose apps"; TOOLS -> "Choose tools"; else -> "Step aside" })),
-            lin(bottom = dp(6)))
+        root.addView(ui.back(this, title = tr(when (mode) {
+            APPS -> "Choose apps"; TOOLS -> "Choose tools"; OFF_APPS -> "Step aside"; else -> "Resume in apps"
+        })), lin(bottom = dp(6)))
         if (mode == OFF_APPS) {
             root.addView(ui.dim("Times when corners get out of the way. They come back by themselves.", 14.5f))
-            root.addView(ui.card().add(toggleItem(R.drawable.lc_rotate_cw_square, "While the phone is sideways",
-                "Corners sleep in landscape, for games and videos.",
-                "Corners work whichever way the phone is turned.",
-                read = { CornerPrefs.restLandscape }, write = { CornerPrefs.restLandscape = it; CornerController.rebuild() })), lin(top = dp(16)))
+            root.addView(ui.card().apply {
+                add(toggleItem(R.drawable.lc_lock, "While the phone is locked",
+                    "Corners step aside on the lock screen.",
+                    "Corners stay available on the lock screen.",
+                    read = { CornerPrefs.restLocked }, write = { CornerPrefs.restLocked = it; CornerController.rebuild() }))
+                add(toggleItem(R.drawable.lc_rotate_cw_square, "While the phone is sideways",
+                    "Corners sleep in landscape, for games and videos.",
+                    "Corners work whichever way the phone is turned.",
+                    read = { CornerPrefs.restLandscape }, write = { CornerPrefs.restLandscape = it; CornerController.rebuild() }))
+                add(toggleItem(R.drawable.lc_phone, "While in a call",
+                    "Corners step aside during calls.",
+                    "Corners stay on during calls.",
+                    read = { CornerPrefs.restCalls }, write = { CornerPrefs.restCalls = it; CornerController.rebuild() }))
+                add(toggleItem(R.drawable.lc_app_window, "While typing",
+                    "Corners step aside while the keyboard is open.",
+                    "Corners stay on while typing.",
+                    read = { CornerPrefs.restKeyboard }, write = { CornerPrefs.restKeyboard = it; CornerController.rebuild() }))
+                add(toggleItem(R.drawable.lc_tv_play, "Fullscreen video & games",
+                    "Corners step aside when an app hides the system bars.",
+                    "Corners stay on in fullscreen apps.",
+                    read = { CornerPrefs.restFullscreen }, write = { CornerPrefs.restFullscreen = it; CornerController.rebuild() }))
+                add(ui.note("Keyboard and fullscreen detection uses Glint's lock-screen service. Calls work without it."))
+            }, lin(top = dp(16)))
             root.addView(ui.section("In these apps"))
             root.addView(ui.dim("While one of these apps is on screen, corners step out of the way. Handy for the camera, games and drawing apps.", 13.5f),
                 lin(bottom = dp(10), start = dp(4)))
+            access = ui.card()
+            root.addView(access)
+        } else if (mode == RESUME_APPS) {
+            root.addView(ui.dim("While corners are paused, they come back as soon as one of these apps is open.", 14.5f))
+            root.addView(ui.section("Resume in these apps"))
             access = ui.card()
             root.addView(access)
         } else {
@@ -320,7 +364,7 @@ class CornerChooseActivity : Page() {
 
     override fun onResume() {
         super.onResume()
-        if (mode == OFF_APPS) {
+        if (chooser) {
             access.clearRows()
             if (Quiet.hasAccess(this)) access.add(ui.item(R.drawable.lc_circle_check, "Usage access is on",
                 "Glint can tell which app is in front. That's all it checks, and it stays on your phone."))
@@ -338,14 +382,16 @@ class CornerChooseActivity : Page() {
     private fun chosen(): List<String> = when (mode) {
         APPS -> Corners.get(id).apps
         TOOLS -> Corners.get(id).tools
-        else -> CornerPrefs.offApps.toList()
+        OFF_APPS -> CornerPrefs.offApps.toList()
+        else -> CornerPrefs.resumeApps.toList()
     }
 
     private fun setChosen(l: List<String>) {
         when (mode) {
             APPS -> Corners.save(Corners.get(id).copy(apps = l.take(Corners.MAX_APPS)))
             TOOLS -> Corners.save(Corners.get(id).copy(tools = l))
-            else -> { CornerPrefs.offApps = l.toSet(); CornerController.rebuild() }
+            OFF_APPS -> { CornerPrefs.offApps = l.toSet(); CornerController.rebuild() }
+            else -> { CornerPrefs.resumeApps = l.toSet(); CornerController.rebuild() }
         }
     }
 
@@ -357,7 +403,7 @@ class CornerChooseActivity : Page() {
 
     private fun render() {
         val list = chosen()
-        if (mode != OFF_APPS) {
+        if (!chooser) {
             onCorner.clearRows()
             if (list.isEmpty()) onCorner.add(ui.note(if (mode == APPS) "Tap + on an app below to add it." else "Tap + on a tool below to add it."))
             list.forEachIndexed { i, key -> onCorner.add(chosenRow(key, i)) }
@@ -366,11 +412,11 @@ class CornerChooseActivity : Page() {
         val pool: List<Pair<String, CharSequence>> = if (mode == TOOLS) Corners.Tool.values().map { it.id to tr(it.title) }
             else apps.map { it.pkg to ui.user(it.label) }
         for ((key, label) in pool) {
-            if (mode != OFF_APPS && key in list) continue
-            val trail: View = if (mode == OFF_APPS) ui.check(key in list) else ui.lucide(R.drawable.lc_plus, 20, C.ACCENT)
+            if (!chooser && key in list) continue
+            val trail: View = if (chooser) ui.check(key in list) else ui.lucide(R.drawable.lc_plus, 20, C.ACCENT)
             val v = ui.item(null, label, sub(key), trail, leading = lead(key)) {
                 val cur = chosen().toMutableList()
-                if (mode == OFF_APPS) { if (!cur.remove(key)) cur.add(key) }
+                if (chooser) { if (!cur.remove(key)) cur.add(key) }
                 else {
                     if (mode == APPS && cur.size >= Corners.MAX_APPS) {
                         android.widget.Toast.makeText(this, trf("Up to %d apps on one corner", Corners.MAX_APPS), android.widget.Toast.LENGTH_SHORT).show()
@@ -493,6 +539,9 @@ class CalibrateActivity : Page() {
     private lateinit var testCard: LinearLayout
     private lateinit var list: Card
     private var testing = -1
+    private var guide = false
+    private var guideIds: List<Int> = emptyList()
+    private var guideIndex = -1
     private var backCallback: Any? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -501,6 +550,7 @@ class CalibrateActivity : Page() {
         root.addView(ui.back(this, title = tr("Calibrate corners")))
         root.addView(ui.dim("Some phones put their own Back gesture on the screen edges, which can swallow a corner swipe. Test each corner here. If Back takes it, Glint moves that corner a little away from the edge and you try again.", 14.5f),
             lin(top = dp(6)))
+        root.addView(ui.button("Guided test", iconRes = R.drawable.lc_play) { startGuide() }, lin(top = dp(14)))
         testCard = ui.vbox()
         root.addView(testCard)
         root.addView(ui.section("Corners"))
@@ -529,7 +579,7 @@ class CalibrateActivity : Page() {
                 c.tested == -1 -> trf("Back took it · now %d dp from the edge", c.inset)
                 else -> trf("Not tested · %d dp from the edge", c.inset)
             }
-            val btn = ui.chipButton(if (testing == c.id) "Testing" else "Test") { startTest(c.id) }
+            val btn = ui.chipButton(if (testing == c.id) "Testing" else "Test") { guide = false; startTest(c.id) }
             btn.isEnabled = c.enabled && CornerPrefs.on && testing != c.id
             btn.alpha = if (btn.isEnabled) 1f else 0.4f
             list.add(ui.item(cornerIcon(c.act.icon), Corners.name(c.id), status, btn))
@@ -541,15 +591,54 @@ class CalibrateActivity : Page() {
             background = GradientDrawable().apply { cornerRadius = dpf(22f); setColor(C.SURFACE); setStroke(dp(1), C.ACCENT) }
             setPadding(dp(16), dp(16), dp(16), dp(16))
         }
+        if (guide) box.addView(ui.text(trf("Guided test · %d of %d", guideIndex + 1, guideIds.size).uppercase(L.locale()), 11.5f, C.ACCENT, F.medium)
+            .apply { letterSpacing = 0.08f }, lin(bottom = dp(8)))
         box.addView(ui.text(trf("Swipe in from this corner now: %s", tr(Corners.name(c.id))), 15.5f, C.TEXT, F.semibold))
         box.addView(ui.dim(trf("Start right at the lit line, %d dp from the edge, and swipe inward.", c.inset), 13f), lin(top = dp(6)))
+        if (c.tested == -1) {
+            val hint = if (c.inset >= 60)
+                tr("Back took it at 60 dp, the furthest Glint can move it. Try again, or make the corner shorter.")
+            else trf("Back took it. Glint suggested and applied %d dp from the edge. Swipe again from the new spot.", c.inset)
+            box.addView(ui.text(hint, 13.5f, C.WARN, F.medium), lin(top = dp(8)))
+        }
         val row = ui.hbox()
         row.addView(ui.button("Back opened instead") { backTook() }.apply { textSize = 14f; setPadding(dp(16), dp(12), dp(16), dp(12)) },
             lin(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(ui.button("Cancel", primary = false) { stopTest(); render() }.apply { textSize = 14f; setPadding(dp(16), dp(12), dp(16), dp(12)) },
+        if (guide) row.addView(ui.button("Skip", primary = false) { skipGuide() }.apply { textSize = 14f; setPadding(dp(16), dp(12), dp(16), dp(12)) },
+            lin(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT, start = dp(8)))
+        row.addView(ui.button("Cancel", primary = false) { guide = false; stopTest(); render() }.apply { textSize = 14f; setPadding(dp(16), dp(12), dp(16), dp(12)) },
             lin(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT, start = dp(8)))
         box.addView(row, lin(top = dp(14)))
         testCard.addView(box, lin(top = dp(20)))
+    }
+
+    private fun startGuide() {
+        val ids = Corners.all().filter { it.enabled }.map { it.id }
+        if (!CornerPrefs.on || ids.isEmpty()) {
+            android.widget.Toast.makeText(this, tr("Turn on at least one corner first"), android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        stopTest()
+        guide = true
+        guideIds = ids
+        guideIndex = 0
+        startTest(ids[0])
+    }
+
+    private fun nextGuide() {
+        stopTest()
+        guideIndex++
+        if (guideIndex < guideIds.size) startTest(guideIds[guideIndex])
+        else {
+            guide = false
+            guideIds = emptyList(); guideIndex = -1
+            render()
+        }
+    }
+
+    private fun skipGuide() {
+        if (!guide) { stopTest(); render(); return }
+        nextGuide()
     }
 
     private fun startTest(id: Int) {
@@ -559,7 +648,8 @@ class CalibrateActivity : Page() {
                 if (got == testing) {
                     Corners.save(Corners.get(got).copy(tested = 1))
                     android.widget.Toast.makeText(this, trf("%s works", tr(Corners.name(got))), android.widget.Toast.LENGTH_SHORT).show()
-                    stopTest(); render()
+                    if (guide) nextGuide()
+                    else { stopTest(); render() }
                 }
             }
         }
@@ -585,7 +675,13 @@ class CalibrateActivity : Page() {
         val id = testing
         if (id < 0) return
         val c = Corners.get(id)
-        Corners.save(c.copy(inset = (c.inset + 20).coerceAtMost(60), tested = -1))
+        val next = Corners.nextInset(c.inset)
+        Corners.save(c.copy(inset = next, tested = -1))
+        if (c.inset >= 60) {
+            android.widget.Toast.makeText(this, tr("Back still took it at 60 dp. Try a shorter corner."), android.widget.Toast.LENGTH_SHORT).show()
+        } else {
+            android.widget.Toast.makeText(this, trf("Moved to %d dp from the edge", next), android.widget.Toast.LENGTH_SHORT).show()
+        }
         render()
     }
 

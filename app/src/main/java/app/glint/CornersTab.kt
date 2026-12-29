@@ -3,17 +3,21 @@ package app.glint
 import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
+import android.graphics.DashPathEffect
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import kotlin.math.abs
+import kotlin.math.hypot
 
 /** A toggle row inside a card: title, a subtitle for on and for off, and the switch. */
 fun Page.toggleItem(icon: Int?, title: String, on: String?, off: String?, read: () -> Boolean, write: (Boolean) -> Unit): View {
@@ -44,34 +48,199 @@ fun Page.sliderItem(icon: Int?, title: String, min: Int, max: Int, value: Int, f
     return box
 }
 
-/** The small phone on the Corners tab, with a short line at each corner that's switched on. */
+/**
+ * The small phone on the Corners tab, with a short line at each corner. When [interactive],
+ * a strip can be dragged along its edge or resized from either handle, and tapped to edit.
+ */
 class CornerPhoneView(c: Context) : View(c) {
     var lit: Set<Int> = emptySet()
         set(v) { field = v; invalidate() }
+    var interactive = false
+        set(v) { field = v; isClickable = v; invalidate() }
+    var onCornerTapped: ((Int) -> Unit)? = null
+    var onCornerMoved: ((Int, Float, Float) -> Unit)? = null
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val r = RectF()
+    private val dash = DashPathEffect(floatArrayOf(
+        4 * context.resources.displayMetrics.density, 4 * context.resources.displayMetrics.density
+    ), 0f)
     private var body: LinearGradient? = null
+
+    private var dragId = -1
+    private var dragMode = 0 // 1 body, 2 top end, 3 bottom end
+    private var dragged = false
+    private var downX = 0f; private var downY = 0f
+    private var startOffset = 0f; private var startLength = 0f
+    private var curOffset = 0f; private var curLength = 0f
+    private var origTop = 0f; private var origBottom = 0f
+
+    init { isClickable = false }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
+    }
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         body = LinearGradient(0f, 0f, 0f, h.toFloat(), 0xFF17171B.toInt(), 0xFF101013.toInt(), Shader.TileMode.CLAMP)
     }
 
-    override fun onDraw(cv: Canvas) {
-        val d = context.resources.displayMetrics.density
+    private fun rect(d: Float): Float {
         r.set(2 * d, 2 * d, width - 2 * d, height - 2 * d)
+        return d
+    }
+
+    /** [x, top, bottom] of a corner's strip in this view. */
+    private fun geom(c: Corners.Corner, d: Float): FloatArray {
+        val pad = 6 * d
+        val off = if (c.id == dragId) curOffset else c.offset
+        val lenFrac = if (c.id == dragId) curLength else c.length
+        val len = (lenFrac * r.height()).coerceAtLeast(14 * d)
+        val x = if (Corners.isLeft(c.id)) r.left + 3 * d else r.right - 3 * d
+        val top = if (Corners.isTop(c.id)) r.top + pad + off * r.height() else r.bottom - pad - off * r.height() - len
+        return floatArrayOf(x, top, top + len)
+    }
+
+    override fun onDraw(cv: Canvas) {
+        val d = rect(context.resources.displayMetrics.density)
         p.style = Paint.Style.FILL; p.shader = body
         cv.drawRoundRect(r, 18 * d, 18 * d, p)
         p.shader = null; p.style = Paint.Style.STROKE; p.strokeWidth = 1.5f * d; p.color = D.LINE_STRONG
         cv.drawRoundRect(r, 18 * d, 18 * d, p)
-        p.style = Paint.Style.FILL; p.strokeCap = Paint.Cap.ROUND; p.strokeWidth = 3 * d
         for (id in Corners.IDS) {
             val c = Corners.get(id)
-            p.color = if (id in lit) D.ACCENT else D.FAINT
-            val x = if (Corners.isLeft(id)) r.left else r.right
-            val len = (c.length * r.height()).coerceAtLeast(14 * d)
-            val y0 = if (Corners.isTop(id)) r.top + c.offset * r.height() + 6 * d else r.bottom - c.offset * r.height() - 6 * d - len
-            cv.drawLine(x, y0, x, y0 + len, p)
+            val g = geom(c, d)
+            val x = g[0]; val top = g[1]; val bottom = g[2]
+            val on = id in lit
+            p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND
+            p.strokeWidth = (if (c.enabled) 3f else 2f) * d
+            p.color = if (on) D.ACCENT else D.FAINT
+            p.pathEffect = if (c.enabled) null else dash
+            cv.drawLine(x, top, x, bottom, p)
+            p.pathEffect = null
+            if (interactive) {
+                val hr = 5f * d
+                for (y in floatArrayOf(top, bottom)) {
+                    p.style = Paint.Style.FILL; p.color = 0xFF17171B.toInt()
+                    cv.drawCircle(x, y, hr, p)
+                    p.style = Paint.Style.STROKE; p.strokeWidth = 1.7f * d
+                    p.color = if (on || id == dragId) D.ACCENT else D.FAINT
+                    cv.drawCircle(x, y, hr, p)
+                }
+                if (id == dragId) {
+                    p.style = Paint.Style.FILL; p.color = D.ACCENT
+                    cv.drawCircle(x, (top + bottom) / 2f, 2.5f * d, p)
+                }
+            }
         }
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (!interactive) return false
+        val d = rect(context.resources.displayMetrics.density)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                dragId = -1; dragMode = 0; dragged = false
+                downX = e.x; downY = e.y
+                val handleR = 18 * d
+                val stripR = 22 * d
+                var bestDist = Float.MAX_VALUE
+                for (id in Corners.IDS) {
+                    val c = Corners.get(id)
+                    val g = geom(c, d)
+                    val x = g[0]; val top = g[1]; val bottom = g[2]
+                    val dTop = hypot(e.x - x, e.y - top)
+                    val dBottom = hypot(e.x - x, e.y - bottom)
+                    if (dTop <= handleR && dTop < bestDist) {
+                        bestDist = dTop; dragId = id; dragMode = 2
+                    }
+                    if (dBottom <= handleR && dBottom < bestDist) {
+                        bestDist = dBottom; dragId = id; dragMode = 3
+                    }
+                    if (abs(e.x - x) <= stripR && e.y in (top - 8 * d)..(bottom + 8 * d)) {
+                        val dist = abs(e.x - x) + 10 * d
+                        if (dist < bestDist) {
+                            bestDist = dist; dragId = id; dragMode = 1
+                        }
+                    }
+                }
+                if (dragId >= 0) {
+                    val c = Corners.get(dragId)
+                    startOffset = c.offset; startLength = c.length
+                    curOffset = c.offset; curLength = c.length
+                    val g = geom(c, d)
+                    origTop = g[1]; origBottom = g[2]
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    return true
+                }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (dragId < 0) return false
+                val dx = e.x - downX; val dy = e.y - downY
+                if (!dragged && abs(dx) + abs(dy) > 8 * d) dragged = true
+                if (!dragged) return true
+                val c = Corners.get(dragId)
+                val h = r.height().coerceAtLeast(1f)
+                val pad = 6 * d
+                val minLen = 0.02f; val maxLen = 0.25f; val maxOff = 0.45f
+                val minPx = (minLen * h).coerceAtLeast(14 * d)
+                val maxPx = maxLen * h
+                if (dragMode == 1) {
+                    val delta = if (Corners.isTop(c.id)) dy / h else -dy / h
+                    curOffset = (startOffset + delta).coerceIn(0f, maxOff)
+                    curLength = startLength
+                } else if (Corners.isTop(c.id)) {
+                    if (dragMode == 2) {
+                        val lo = maxOf(r.top + pad, origBottom - maxPx)
+                        val hi = minOf(origBottom - minPx, r.top + pad + maxOff * h)
+                        val newTop = (origTop + dy).coerceIn(lo, hi)
+                        curOffset = ((newTop - (r.top + pad)) / h).coerceIn(0f, maxOff)
+                        curLength = ((origBottom - newTop) / h).coerceIn(minLen, maxLen)
+                    } else {
+                        val lo = origTop + minPx
+                        val hi = minOf(r.bottom - pad, origTop + maxPx)
+                        val newBottom = (origBottom + dy).coerceIn(lo, hi)
+                        curOffset = startOffset
+                        curLength = ((newBottom - origTop) / h).coerceIn(minLen, maxLen)
+                    }
+                } else {
+                    if (dragMode == 2) {
+                        val lo = maxOf(r.top + pad, origBottom - maxPx)
+                        val hi = origBottom - minPx
+                        val newTop = (origTop + dy).coerceIn(lo, hi)
+                        curOffset = startOffset
+                        curLength = ((origBottom - newTop) / h).coerceIn(minLen, maxLen)
+                    } else {
+                        val lo = maxOf(origTop + minPx, r.bottom - pad - maxOff * h)
+                        val hi = minOf(r.bottom - pad, origTop + maxPx)
+                        val newBottom = (origBottom + dy).coerceIn(lo, hi)
+                        curOffset = ((r.bottom - pad - newBottom) / h).coerceIn(0f, maxOff)
+                        curLength = ((newBottom - origTop) / h).coerceIn(minLen, maxLen)
+                    }
+                }
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                if (dragId < 0) return false
+                val id = dragId
+                val moved = dragged
+                val off = curOffset; val len = curLength
+                dragId = -1; dragMode = 0; dragged = false
+                parent?.requestDisallowInterceptTouchEvent(false)
+                if (moved) onCornerMoved?.invoke(id, off, len)
+                else { performClick(); onCornerTapped?.invoke(id) }
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                dragId = -1; dragMode = 0; dragged = false
+                parent?.requestDisallowInterceptTouchEvent(false)
+                invalidate()
+                return true
+            }
+        }
+        return dragId >= 0
     }
 }
 
@@ -89,6 +258,8 @@ class CornersTab(private val a: Page) {
     private lateinit var phone: CornerPhoneView
     private lateinit var grid: GridLayout
     private lateinit var offSub: TextView
+    private lateinit var resumeSub: TextView
+    private lateinit var lockNote: TextView
 
     init { build() }
 
@@ -124,15 +295,15 @@ class CornersTab(private val a: Page) {
         mainToggle = Toggle(a).apply { desc = tr("Corners") }
         mainToggle.onChange = { on ->
             CornerPrefs.on = on
-            if (on) CornerPrefs.paused = false
+            if (on) CornerPrefs.clearPause()
             if (on && !GlowController.canDraw()) a.startActivity(Intent(a, PermissionsActivity::class.java))
             CornerController.rebuild(); refresh()
         }
         top.addView(mainToggle)
         card.addView(top)
         pauseBtn = ui.button("Pause for now", primary = false, iconRes = R.drawable.lc_pause_corner) {
-            CornerPrefs.paused = !CornerPrefs.paused
-            CornerController.rebuild(); refresh()
+            if (CornerPrefs.paused) { CornerPrefs.clearPause(); CornerController.rebuild(); refresh() }
+            else choosePause()
         }.apply { setPadding(dp(16), dp(12), dp(16), dp(12)); textSize = 14f }
         card.addView(pauseBtn, lin(top = dp(14)))
         root.addView(card, lin(top = dp(24)))
@@ -140,12 +311,42 @@ class CornersTab(private val a: Page) {
         warnBox = ui.vbox()
         root.addView(warnBox)
 
-        phone = CornerPhoneView(a)
+        phone = CornerPhoneView(a).apply {
+            interactive = true
+            contentDescription = tr("Phone preview. Drag a corner strip to move or resize it, or tap to edit.")
+            onCornerTapped = { id -> a.startActivity(CornerEditActivity.intent(a, id)) }
+            onCornerMoved = { id, offset, length ->
+                Corners.save(Corners.get(id).copy(offset = offset, length = length))
+            }
+        }
         val pw = (a.resources.displayMetrics.widthPixels * 0.26f).toInt()
-        root.addView(phone, lin(pw, (pw * 1.85f).toInt(), top = dp(24), bottom = dp(8)).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        root.addView(phone, lin(pw, (pw * 1.85f).toInt(), top = dp(24), bottom = dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        root.addView(ui.dim("Drag a strip to move it, drag its handles to resize it, or tap a strip to edit that corner.", 12.5f)
+            .apply { gravity = Gravity.CENTER_HORIZONTAL }, lin(top = dp(4)))
 
         grid = GridLayout(a).apply { columnCount = 2 }
-        root.addView(grid, lin(top = dp(10)))
+        root.addView(grid, lin(top = dp(14)))
+
+        // quick presets
+        root.addView(ui.section("Quick presets"))
+        val presets = ui.hbox().apply { layoutParams = FrameLayout.LayoutParams(WRAP, WRAP) }
+        val presetScroll = android.widget.HorizontalScrollView(a).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+            addView(presets)
+        }
+        val presetIcons = mapOf(
+            Corners.Preset.RIGHT to R.drawable.lc_phone,
+            Corners.Preset.LEFT to R.drawable.lc_phone,
+            Corners.Preset.BACK_SAFE to R.drawable.lc_undo_2,
+            Corners.Preset.MUSIC to R.drawable.lc_play,
+            Corners.Preset.MINIMAL to R.drawable.lc_corner
+        )
+        for (p in Corners.Preset.values()) {
+            presets.addView(ui.chipButton(tr(p.title), presetIcons[p]) { confirmPreset(p) },
+                lin(WRAP, WRAP, end = dp(8)))
+        }
+        root.addView(presetScroll)
 
         // hints
         root.addView(ui.section("Corner hints"))
@@ -173,6 +374,26 @@ class CornersTab(private val a: Page) {
             read = { CornerPrefs.haptics }, write = { CornerPrefs.haptics = it }))
         root.addView(b)
 
+        // automatic ways out of a pause
+        root.addView(ui.section("While paused"))
+        val p = ui.card()
+        p.add(a.toggleItem(R.drawable.lc_battery_charging, "Resume while charging",
+            "Corners come back as soon as the phone is plugged in", "Stay paused while charging",
+            read = { CornerPrefs.resumeCharging }, write = {
+                CornerPrefs.resumeCharging = it; CornerController.rebuild(); refresh()
+            }))
+        p.add(a.toggleItem(R.drawable.lc_phone, "Resume after a call",
+            "Corners come back when a call ends", "Stay paused after calls",
+            read = { CornerPrefs.resumeAfterCall }, write = {
+                CornerPrefs.resumeAfterCall = it; CornerController.rebuild(); refresh()
+            }))
+        val resumeRow = ui.item(R.drawable.lc_grid, "Resume in chosen apps", "", ui.chevron()) {
+            a.startActivity(CornerChooseActivity.intent(a, CornerChooseActivity.RESUME_APPS, -1))
+        }
+        resumeSub = resumeRow.findViewWithTag("sub")
+        p.add(resumeRow)
+        root.addView(p)
+
         root.addView(ui.section("Help"))
         val help = ui.hbox()
         help.addView(ui.button("Calibrate", primary = false, iconRes = R.drawable.lc_scan) {
@@ -182,11 +403,12 @@ class CornersTab(private val a: Page) {
             a.startActivity(Intent(a, WalkthroughActivity::class.java).putExtra("corners", true))
         }, lin(0, WRAP, 1f, start = dp(6)))
         root.addView(help)
-        val lockNote = ui.hbox().apply { gravity = Gravity.TOP; setPadding(dp(4), dp(16), dp(4), 0) }
-        lockNote.addView(ui.lucide(R.drawable.lc_lock, 16, C.DIM))
-        lockNote.addView(ui.dim("Corners never show while the phone is locked, so nobody can open apps or change settings on a locked phone.", 13f)
-            .apply { setPadding(dp(10), 0, 0, 0) }, lin(0, WRAP, 1f))
-        root.addView(lockNote)
+        val lockRow = ui.hbox().apply { gravity = Gravity.TOP; setPadding(dp(4), dp(16), dp(4), 0) }
+        lockRow.addView(ui.lucide(R.drawable.lc_lock, 16, C.DIM))
+        lockNote = ui.dim("Corners never show while the phone is locked, so nobody can open apps or change settings on a locked phone.", 13f)
+            .apply { setPadding(dp(10), 0, 0, 0) }
+        lockRow.addView(lockNote, lin(0, WRAP, 1f))
+        root.addView(lockRow)
     }
 
     private fun swatchRow(): View {
@@ -227,44 +449,115 @@ class CornersTab(private val a: Page) {
         box.addView(top)
         box.addView(ui.text(tr(Corners.name(c.id)), 14.5f, if (c.enabled) C.TEXT else C.DIM, F.semibold), lin(top = dp(14)))
         box.addView(ui.dim(if (c.enabled) tr(c.act.title) else trf("Off · %s", tr(c.act.title)), 12.5f), lin(top = dp(2)))
+        val summary = gestureSummary(c)
+        if (summary.isNotEmpty()) box.addView(ui.dim(summary, 11.5f), lin(top = dp(6)))
         return box
     }
 
+    private fun gestureSummary(c: Corners.Corner): String {
+        val parts = ArrayList<String>()
+        if (c.tap != "none") parts.add(tr("Tap") + ": " + tr(Corners.gestureTitle(c.tap)))
+        if (c.hold != "none") parts.add(tr("Hold") + ": " + tr(Corners.gestureTitle(c.hold)))
+        if (c.doubleTap != "none") parts.add(tr("Double-tap") + ": " + tr(Corners.gestureTitle(c.doubleTap)))
+        if (c.swipeUp != "none") parts.add(tr("Up") + ": " + tr(Corners.gestureTitle(c.swipeUp)))
+        if (c.swipeDown != "none") parts.add(tr("Down") + ": " + tr(Corners.gestureTitle(c.swipeDown)))
+        return parts.joinToString(" · ")
+    }
+
+    private fun choosePause() {
+        val labels = ArrayList<String>()
+        val actions = ArrayList<() -> Unit>()
+        labels.add(tr("Pause for 15 minutes")); actions.add { CornerPrefs.pauseUntil(System.currentTimeMillis() + 15 * 60_000L) }
+        labels.add(tr("Pause for 1 hour")); actions.add { CornerPrefs.pauseUntil(System.currentTimeMillis() + 60 * 60_000L) }
+        labels.add(tr("Until morning")); actions.add { CornerPrefs.pauseUntil(Rules.nextMorning()) }
+        labels.add(tr("Until next unlock")); actions.add { CornerPrefs.pauseUntil(CornerPrefs.PAUSE_UNLOCK) }
+        labels.add(tr("Until I resume")); actions.add { CornerPrefs.pauseUntil(0L) }
+        Dialogs.builder(a)
+            .setTitle(tr("Pause corners"))
+            .setMessage(tr("Choose how long corners should stay out of the way."))
+            .setSingleChoiceItems(labels.toTypedArray(), -1) { d, which ->
+                actions[which].invoke()
+                d.dismiss()
+                CornerController.rebuild(); refresh()
+            }
+            .setNegativeButton(tr("Cancel"), null)
+            .show()
+    }
+
+    private fun confirmPreset(p: Corners.Preset) {
+        Dialogs.builder(a)
+            .setTitle(tr(p.title))
+            .setMessage(tr("This changes all four corners at once. Apps and contacts you picked are kept."))
+            .setPositiveButton(tr("Apply")) { d, _ ->
+                d.dismiss()
+                Corners.saveAll(Corners.preset(p))
+                refresh()
+                android.widget.Toast.makeText(a, trf("%s preset applied", tr(p.title)), android.widget.Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton(tr("Cancel"), null)
+            .show()
+    }
+
     fun refresh() {
+        if (CornerPrefs.settlePause(a)) CornerController.rebuild()
         val reason = CornerController.hiddenReason()
         val on = CornerPrefs.on
+        val paused = CornerPrefs.paused
         mainToggle.showState(on)
         mainTitle.text = tr(when {
             !on -> "Corners are off"
-            CornerPrefs.paused -> "Corners are paused"
+            paused -> "Corners are paused"
             else -> "Corners are on"
         })
-        mainSub.text = tr(when {
-            !on -> "Turn them on to swipe in from the edges."
-            CornerPrefs.paused -> "Nothing happens at the edges until you resume."
-            else -> "Swipe in from any lit corner. Hidden on the lock screen."
-        })
+        mainSub.text = when {
+            !on -> tr("Turn them on to swipe in from the edges.")
+            paused -> CornerPrefs.pauseLabel(a) + " · " + tr("Nothing happens at the edges until you resume.")
+            else -> tr("Swipe in from any lit corner. Hidden on the lock screen.")
+        }
         pauseBtn.visibility = if (on) View.VISIBLE else View.GONE
-        pauseBtn.text = tr(if (CornerPrefs.paused) "Resume" else "Pause for now")
+        pauseBtn.text = tr(if (paused) "Resume" else "Pause for now")
         val ok = on && reason == null
-        (statusDot.background as GradientDrawable).setColor(if (ok) C.OK else if (!on || CornerPrefs.paused) C.FAINT else C.WARN)
+        (statusDot.background as GradientDrawable).setColor(if (ok) C.OK else if (!on || paused) C.FAINT else C.WARN)
         statusText.text = tr(when {
             !on -> "Off"
-            CornerPrefs.paused -> "Paused"
+            paused -> "Paused"
             reason == "draw" -> "Set up"
-            reason == "app" -> "Resting"
+            reason == "app" || reason == "call" || reason == "keyboard" || reason == "fullscreen" -> "Resting"
             else -> "Ready"
         })
 
-        // permissions an enabled corner needs
         warnBox.removeAllViews()
+
+        // corners that would both grab the same touch area
+        val overlapPairs = Corners.overlapPairs()
+        if (overlapPairs.isNotEmpty()) {
+            warnBox.addView(ui.section("Corner overlap"))
+            for ((x, y) in overlapPairs) {
+                val k = ui.card()
+                k.add(ui.item(R.drawable.lc_corner,
+                    trf("%s overlaps %s", tr(Corners.name(x.id)), tr(Corners.name(y.id))),
+                    tr("Move one of them so both can be reached."), ui.chevron()) {
+                    a.startActivity(CornerEditActivity.intent(a, x.id))
+                })
+                warnBox.addView(k, lin(top = dp(10)))
+            }
+        }
+
+        // permissions an enabled corner needs
         val needs = LinkedHashSet<String>()
         if (on && !GlowController.canDraw()) needs.add("draw")
         for (c in Corners.all()) if (c.enabled) {
             CornerActions.needs(c.act)?.let { needs.add(it) }
-            for (g in listOf(c.tap, c.hold)) Corners.Tool.of(g.removePrefix("tool:"))?.let { t -> CornerActions.needs(t)?.let { needs.add(it) } }
-            if (c.act == Corners.Act.TOOLS) for (id in c.tools) Corners.Tool.of(id)?.let { t -> CornerActions.needs(t)?.let { needs.add(it) } }
             if (c.act.volume && (c.act == Corners.Act.RING || c.act == Corners.Act.NOTIF)) needs.add("dnd")
+            if (c.act == Corners.Act.TOOLS) for (id in c.tools) Corners.Tool.of(id)?.let { t -> CornerActions.needs(t)?.let { needs.add(it) } }
+            for (g in listOf(c.tap, c.hold, c.doubleTap, c.swipeUp, c.swipeDown)) {
+                if (g.startsWith("tool:")) Corners.Tool.of(g.removePrefix("tool:"))?.let { t -> CornerActions.needs(t)?.let { needs.add(it) } }
+                if (g.startsWith("act:")) {
+                    val act = Corners.Act.of(g.removePrefix("act:"))
+                    CornerActions.needs(act)?.let { needs.add(it) }
+                    if (act.volume && (act == Corners.Act.RING || act == Corners.Act.NOTIF)) needs.add("dnd")
+                }
+            }
         }
         needs.removeAll { it != "draw" && CornerActions.granted(it, a) }
         if (on && needs.isNotEmpty()) {
@@ -290,6 +583,7 @@ class CornersTab(private val a: Page) {
         }
 
         phone.lit = Corners.all().filter { it.enabled && on }.map { it.id }.toSet()
+        phone.invalidate()
         grid.removeAllViews()
         val gap = dp(10)
         for ((i, c) in Corners.all().withIndex()) {
@@ -302,13 +596,28 @@ class CornersTab(private val a: Page) {
 
         val apps = CornerPrefs.offApps.filter { Apps.installed(it) }
         val parts = ArrayList<String>()
-        if (CornerPrefs.restLandscape) parts.add(tr("While sideways"))
-        if (apps.isNotEmpty()) parts.add(trf(if (apps.size == 1) "in %d app" else "in %d apps", apps.size))
+        if (CornerPrefs.restLocked) parts.add(tr("locked"))
+        if (CornerPrefs.restLandscape) parts.add(tr("sideways"))
+        if (CornerPrefs.restCalls) parts.add(tr("calls"))
+        if (CornerPrefs.restKeyboard) parts.add(tr("typing"))
+        if (CornerPrefs.restFullscreen) parts.add(tr("fullscreen"))
+        if (apps.isNotEmpty()) parts.add(trf(if (apps.size == 1) "%d app" else "%d apps", apps.size))
         offSub.text = when {
             apps.isNotEmpty() && !Quiet.hasAccess(a) -> tr("Needs usage access to work. Tap to allow it.")
-            parts.isEmpty() -> tr("Never. Tap to rest corners sideways or in chosen apps.")
+            parts.isEmpty() -> tr("Never. Tap to rest corners on the lock screen, in apps, calls, fullscreen or while typing.")
             else -> parts.joinToString(" · ").replaceFirstChar { it.uppercase(L.locale()) }
         }
         offSub.setTextColor(if (apps.isNotEmpty() && !Quiet.hasAccess(a)) C.WARN else C.DIM)
+        lockNote.text = if (CornerPrefs.restLocked)
+            tr("Corners never show while the phone is locked, so nobody can open apps or change settings on a locked phone.")
+        else tr("Corners can show on the lock screen because 'While the phone is locked' is off in Step aside.")
+
+        val rApps = CornerPrefs.resumeApps.filter { Apps.installed(it) }
+        resumeSub.text = when {
+            rApps.isEmpty() -> tr("Never. Tap to pick apps that end a pause.")
+            !Quiet.hasAccess(a) -> tr("Needs usage access to work. Tap to allow it.")
+            else -> trf(if (rApps.size == 1) "In %d app" else "In %d apps", rApps.size)
+        }
+        resumeSub.setTextColor(if (rApps.isNotEmpty() && !Quiet.hasAccess(a)) C.WARN else C.DIM)
     }
 }
