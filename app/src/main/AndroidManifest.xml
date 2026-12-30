@@ -64,6 +64,8 @@
         <activity android:name=".PickerActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".EditActivity" android:exported="false" />
         <activity android:name=".AnimPickerActivity" android:exported="false" />
+        <activity android:name=".PersonActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".CornerProfileActivity" android:exported="false" />
         <activity android:name=".GroupActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".QuietActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".SettingsActivity" android:exported="false"/>
@@ -83,6 +85,18 @@
             android:excludeFromRecents="true"
             android:showWhenLocked="true"
             android:noHistory="false"
+            tools:targetApi="27" />
+
+        <!-- See-through: only asks for the PIN or fingerprint after a glow is tapped on the lock screen. -->
+        <activity
+            android:name=".UnlockActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Glint.Unlock"
+            android:launchMode="singleTask"
+            android:taskAffinity="app.glint.unlock"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|keyboardHidden"
+            android:showWhenLocked="true"
             tools:targetApi="27" />
 
         <service

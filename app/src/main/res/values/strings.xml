@@ -4,5 +4,5 @@
     <string name="listener_label">Glint edge lighting</string>
     <string name="tile_label">Pause glows</string>
     <string name="access_label">Glint lock screen glows</string>
-    <string name="access_desc">Lets Glint show your glows over the lock screen and lets corners step aside for the keyboard or fullscreen apps. Glint checks only window types, never your screen, what you type or any other content.</string>
+    <string name="access_desc">Lets Glint show your glows over the lock screen, lets corners step aside for the keyboard or fullscreen apps, and runs the system actions you choose from a corner, like screen off, the power menu or the notification shade. Glint checks only window types, never your screen, what you type or any other content.</string>
 </resources>

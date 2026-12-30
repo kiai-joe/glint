@@ -259,7 +259,8 @@ class CornersTab(private val a: Page) {
     private lateinit var grid: GridLayout
     private lateinit var offSub: TextView
     private lateinit var resumeSub: TextView
-    private lateinit var lockNote: TextView
+    private lateinit var stopsSubs: Array<TextView>
+    private lateinit var profilesCard: LinearLayout
 
     init { build() }
 
@@ -348,6 +349,14 @@ class CornersTab(private val a: Page) {
         }
         root.addView(presetScroll)
 
+        // whole-layout tools
+        val lay = ui.card()
+        lay.add(ui.item(R.drawable.lc_rotate_cw_square, "Mirror left and right",
+            "Swaps the left corners with the right ones, for the other hand.", ui.chevron()) { confirmMirror() })
+        lay.add(ui.item(R.drawable.lc_undo_2, "Reset all corners",
+            "Back to the starting setup. Hints, Step aside and other settings stay as they are.", ui.chevron()) { confirmResetAll() })
+        root.addView(lay, lin(top = dp(12)))
+
         // hints
         root.addView(ui.section("Corner hints"))
         val h = ui.card()
@@ -373,6 +382,30 @@ class CornersTab(private val a: Page) {
         b.add(a.toggleItem(R.drawable.lc_zap, "Haptic ticks", "A light tick for each step on the ruler", "No ticks",
             read = { CornerPrefs.haptics }, write = { CornerPrefs.haptics = it }))
         root.addView(b)
+
+        // which values the rulers stop on
+        root.addView(ui.section("Ruler stops"))
+        val st = ui.card()
+        val stopRows = listOf(
+            Triple(R.drawable.lc_timer, "Timer lengths", 0),
+            Triple(R.drawable.lc_timeout, "Screen timeouts", 1),
+            Triple(R.drawable.lc_volume, "Volume steps", 2)
+        )
+        val subs = ArrayList<TextView>()
+        for ((icon, title, kind) in stopRows) {
+            val row = ui.item(icon, title, "", ui.chevron()) { chooseStops(kind) }
+            subs.add(row.findViewWithTag("sub"))
+            st.add(row)
+        }
+        stopsSubs = subs.toTypedArray()
+        root.addView(st)
+
+        // different swipe actions while a chosen app is open
+        root.addView(ui.section("App profiles"))
+        root.addView(ui.dim("While one of these apps is open, its corners switch to the actions you pick. Everywhere else they work as usual.", 13.5f),
+            lin(bottom = dp(10), start = dp(4)))
+        profilesCard = ui.card()
+        root.addView(profilesCard)
 
         // automatic ways out of a pause
         root.addView(ui.section("While paused"))
@@ -405,7 +438,7 @@ class CornersTab(private val a: Page) {
         root.addView(help)
         val lockRow = ui.hbox().apply { gravity = Gravity.TOP; setPadding(dp(4), dp(16), dp(4), 0) }
         lockRow.addView(ui.lucide(R.drawable.lc_lock, 16, C.DIM))
-        lockNote = ui.dim("Corners never show while the phone is locked, so nobody can open apps or change settings on a locked phone.", 13f)
+        val lockNote = ui.dim("Corners never show while the phone is locked, so nobody can open apps or change settings on a locked phone.", 13f)
             .apply { setPadding(dp(10), 0, 0, 0) }
         lockRow.addView(lockNote, lin(0, WRAP, 1f))
         root.addView(lockRow)
@@ -449,9 +482,51 @@ class CornersTab(private val a: Page) {
         box.addView(top)
         box.addView(ui.text(tr(Corners.name(c.id)), 14.5f, if (c.enabled) C.TEXT else C.DIM, F.semibold), lin(top = dp(14)))
         box.addView(ui.dim(if (c.enabled) tr(c.act.title) else trf("Off · %s", tr(c.act.title)), 12.5f), lin(top = dp(2)))
+        // what the picker shows, in its order
+        val order = pickerOrder(c)
+        if (order.isNotEmpty()) box.addView(ui.text(order, 11.5f, C.TEXT, F.medium).apply {
+            maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
+        }, lin(top = dp(6)))
         val summary = gestureSummary(c)
         if (summary.isNotEmpty()) box.addView(ui.dim(summary, 11.5f), lin(top = dp(6)))
+        // permissions it still needs, on the tile itself
+        val miss = CornerActions.needsFor(c).filter { !CornerActions.granted(it, a) }
+        if (c.enabled && miss.isNotEmpty()) box.addView(ui.text(
+            trf("Needs %s", miss.joinToString(", ") { tr(CornerActions.permissionTitle(it)) }), 11.5f, C.WARN, F.medium),
+            lin(top = dp(6)))
+        box.contentDescription = listOf(tr(Corners.name(c.id)),
+            if (c.enabled) tr(c.act.title) else trf("Off · %s", tr(c.act.title)), order, summary,
+            if (c.enabled && miss.isNotEmpty()) trf("Needs %s", miss.joinToString(", ") { tr(CornerActions.permissionTitle(it)) }) else "")
+            .filter { it.isNotEmpty() }.joinToString(". ")
+        box.accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.addAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(
+                    android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, tr("Edit")))
+                info.addAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(
+                    R.id.glint_toggle_corner, tr(if (c.enabled) "Turn off" else "Turn on")))
+            }
+            override fun performAccessibilityAction(host: View, action: Int, args: android.os.Bundle?): Boolean {
+                if (action == R.id.glint_toggle_corner) {
+                    Corners.save(Corners.get(c.id).copy(enabled = !Corners.get(c.id).enabled))
+                    return true
+                }
+                return super.performAccessibilityAction(host, action, args)
+            }
+        }
         return box
+    }
+
+    /** "1 WhatsApp · 2 Camera · 3 Maps …" for picker corners, in the order the picker shows them. */
+    private fun pickerOrder(c: Corners.Corner): String {
+        val names = when (c.act) {
+            Corners.Act.APPS -> c.apps.filter { Apps.installed(it) }.map { Apps.label(it) }
+            Corners.Act.TOOLS -> c.tools.mapNotNull { Corners.Tool.of(it) }.map { tr(it.title) }
+            Corners.Act.SPEED -> c.contacts.map { it.name }
+            else -> emptyList()
+        }
+        if (names.isEmpty()) return ""
+        return names.take(4).mapIndexed { i, n -> "${i + 1} $n" }.joinToString(" · ") + if (names.size > 4) " …" else ""
     }
 
     private fun gestureSummary(c: Corners.Corner): String {
@@ -462,6 +537,115 @@ class CornersTab(private val a: Page) {
         if (c.swipeUp != "none") parts.add(tr("Up") + ": " + tr(Corners.gestureTitle(c.swipeUp)))
         if (c.swipeDown != "none") parts.add(tr("Down") + ": " + tr(Corners.gestureTitle(c.swipeDown)))
         return parts.joinToString(" · ")
+    }
+
+    private fun confirmMirror() {
+        Dialogs.builder(a)
+            .setTitle(tr("Mirror left and right?"))
+            .setMessage(tr("Top left swaps with top right, and bottom left with bottom right. Each keeps its apps, tools and gestures."))
+            .setPositiveButton(tr("Mirror")) { d, _ ->
+                d.dismiss()
+                Corners.saveAll(Corners.mirror(Corners.all()))
+                refresh()
+                android.widget.Toast.makeText(a, tr("Corners mirrored"), android.widget.Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton(tr("Cancel"), null)
+            .show()
+    }
+
+    private fun confirmResetAll() {
+        Dialogs.builder(a)
+            .setTitle(tr("Reset all corners?"))
+            .setMessage(tr("All four corners go back to their starting actions, gestures and positions, and lose the apps, tools and contacts picked for them. This can't be undone."))
+            .setPositiveButton(tr("Reset all")) { d, _ ->
+                d.dismiss()
+                Corners.resetAll()
+                refresh()
+                android.widget.Toast.makeText(a, tr("All corners reset"), android.widget.Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton(tr("Cancel"), null)
+            .show()
+    }
+
+    /** 0 timer lengths, 1 screen timeouts, 2 volume steps. */
+    private fun stopPool(kind: Int): IntArray = when (kind) {
+        0 -> Corners.TIMER_OPTIONS; 1 -> Corners.TIMEOUT_OPTIONS; else -> Corners.VOLUME_OPTIONS
+    }
+    private fun stopLabel(kind: Int, v: Int): String = when (kind) {
+        0 -> CornerActions.minutesLabel(v); 1 -> CornerActions.secondsLabel(v); else -> "$v%"
+    }
+    private fun currentStops(kind: Int): List<Int> = when (kind) {
+        0 -> CornerPrefs.timerStops; 1 -> CornerPrefs.timeoutStops; else -> CornerPrefs.volumeStops
+    }
+
+    private fun chooseStops(kind: Int) {
+        val pool = stopPool(kind)
+        val now = currentStops(kind).toSet()
+        val picked = BooleanArray(pool.size) { pool[it] in now }
+        val labels = pool.map { stopLabel(kind, it) }.toTypedArray()
+        Dialogs.builder(a)
+            .setTitle(tr(when (kind) { 0 -> "Timer lengths"; 1 -> "Screen timeouts"; else -> "Volume steps" }))
+            .setMessage(tr("Pick the values the ruler stops on. Keep at least two."))
+            .setMultiChoiceItems(labels, picked, null)
+            .setPositiveButton(tr("Save")) { d, _ ->
+                val list = pool.filterIndexed { i, _ -> picked[i] }
+                if (list.size < 2) {
+                    android.widget.Toast.makeText(a, tr("Pick at least two stops"), android.widget.Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                d.dismiss()
+                when (kind) { 0 -> CornerPrefs.timerStops = list; 1 -> CornerPrefs.timeoutStops = list; else -> CornerPrefs.volumeStops = list }
+                Corners.changed()
+                refresh()
+            }
+            .setNegativeButton(tr("Cancel"), null)
+            .show()
+    }
+
+    private fun stopsSummary(kind: Int): String {
+        val list = currentStops(kind)
+        val all = list.size == stopPool(kind).size
+        val shown = list.take(5).joinToString(" · ") { stopLabel(kind, it) } + if (list.size > 5) " …" else ""
+        return if (all) trf("All %d · %s", list.size, shown) else shown
+    }
+
+    private fun fillProfiles() {
+        profilesCard.removeAllViews()
+        val list = CornerPrefs.profiles.filter { Apps.installed(it.pkg) }
+        for (p in list) {
+            val parts = p.acts.entries.sortedBy { it.key }.map { (id, act) -> tr(Corners.name(id)) + ": " + tr(act.title) }
+            profilesCard.addView(ui.item(null, ui.user(Apps.label(p.pkg)), parts.joinToString(" · "), ui.chevron(),
+                leading = ui.icon(p.pkg, 36)) {
+                a.startActivity(CornerProfileActivity.intent(a, p.pkg))
+            })
+        }
+        if (list.isNotEmpty() && !Quiet.hasAccess(a)) {
+            val row = ui.item(R.drawable.lc_shield_check, "Allow usage access",
+                needsLine(tr("Profiles switch only when Glint can tell which app is open."), "usage"), ui.chevron()) {
+                runCatching { a.startActivity(Quiet.settingsIntent()) }
+            }
+            profilesCard.addView(row)
+        }
+        profilesCard.addView(ui.vbox().apply {
+            setPadding(dp(16), if (list.isEmpty()) dp(16) else dp(4), dp(16), dp(16))
+            if (list.isEmpty()) addView(ui.dim("No app profiles yet. For example, give Maps' corners media volume, or Camera's corners quick tools.", 13f),
+                lin(bottom = dp(12)))
+            addView(ui.button("Add app profile", primary = false, iconRes = R.drawable.lc_plus) { addProfile() })
+        })
+    }
+
+    private fun addProfile() {
+        val have = CornerPrefs.profiles.map { it.pkg }.toSet()
+        val apps = Apps.launchable().filter { it.pkg != a.packageName && it.pkg !in have }
+        if (apps.isEmpty()) return
+        Dialogs.builder(a)
+            .setTitle(tr("Profile for which app?"))
+            .setItems(apps.map { ui.user(it.label) }.toTypedArray()) { d, which ->
+                d.dismiss()
+                a.startActivity(CornerProfileActivity.intent(a, apps[which].pkg))
+            }
+            .setNegativeButton(tr("Cancel"), null)
+            .show()
     }
 
     private fun choosePause() {
@@ -546,19 +730,7 @@ class CornersTab(private val a: Page) {
         // permissions an enabled corner needs
         val needs = LinkedHashSet<String>()
         if (on && !GlowController.canDraw()) needs.add("draw")
-        for (c in Corners.all()) if (c.enabled) {
-            CornerActions.needs(c.act)?.let { needs.add(it) }
-            if (c.act.volume && (c.act == Corners.Act.RING || c.act == Corners.Act.NOTIF)) needs.add("dnd")
-            if (c.act == Corners.Act.TOOLS) for (id in c.tools) Corners.Tool.of(id)?.let { t -> CornerActions.needs(t)?.let { needs.add(it) } }
-            for (g in listOf(c.tap, c.hold, c.doubleTap, c.swipeUp, c.swipeDown)) {
-                if (g.startsWith("tool:")) Corners.Tool.of(g.removePrefix("tool:"))?.let { t -> CornerActions.needs(t)?.let { needs.add(it) } }
-                if (g.startsWith("act:")) {
-                    val act = Corners.Act.of(g.removePrefix("act:"))
-                    CornerActions.needs(act)?.let { needs.add(it) }
-                    if (act.volume && (act == Corners.Act.RING || act == Corners.Act.NOTIF)) needs.add("dnd")
-                }
-            }
-        }
+        for (c in Corners.all()) if (c.enabled) needs.addAll(CornerActions.needsFor(c))
         needs.removeAll { it != "draw" && CornerActions.granted(it, a) }
         if (on && needs.isNotEmpty()) {
             warnBox.addView(ui.section("Permissions for corners"))
@@ -567,20 +739,22 @@ class CornersTab(private val a: Page) {
                 val (title, sub) = when (n) {
                     "draw" -> "Draw over other apps" to "Corners are drawn the same way as glows."
                     "settings" -> "Modify system settings" to "For brightness, screen timeout and auto-rotate. Glint changes only those."
+                    "access" -> "Accessibility service" to "For screen off, power menu, screenshot, notification shade and Step aside keyboard/fullscreen checks. Window types only."
+                    "usage" -> "Usage access" to "For app profiles, recent apps in Quick profile and Step aside in chosen apps. Only which app is in front is checked."
                     else -> "Do Not Disturb access" to "For Do Not Disturb, Sound mode, and ring or notification volume while Do Not Disturb is on."
                 }
                 val act = ui.text(tr("Allow"), 14f, C.WARN, F.medium).apply { setPadding(dp(10), 0, dp(4), 0) }
-                k.add(ui.item(R.drawable.lc_shield_check, title, sub, ui.hbox().apply { addView(act); addView(ui.chevron()) }) {
-                    val i = when (n) {
-                        "draw" -> Intent(a, PermissionsActivity::class.java)
-                        "settings" -> CornerActions.writeSettingsIntent(a)
-                        else -> CornerActions.dndIntent()
-                    }
+                k.add(ui.item(R.drawable.lc_shield_check, tr(title), tr(sub), ui.hbox().apply { addView(act); addView(ui.chevron()) }) {
+                    val i = if (n == "draw") Intent(a, PermissionsActivity::class.java)
+                        else CornerActions.permissionIntent(a, n)
                     runCatching { a.startActivity(i) }
                 })
             }
             warnBox.addView(k)
         }
+
+        for (k in 0..2) stopsSubs[k].text = stopsSummary(k)
+        fillProfiles()
 
         phone.lit = Corners.all().filter { it.enabled && on }.map { it.id }.toSet()
         phone.invalidate()
@@ -596,7 +770,6 @@ class CornersTab(private val a: Page) {
 
         val apps = CornerPrefs.offApps.filter { Apps.installed(it) }
         val parts = ArrayList<String>()
-        if (CornerPrefs.restLocked) parts.add(tr("locked"))
         if (CornerPrefs.restLandscape) parts.add(tr("sideways"))
         if (CornerPrefs.restCalls) parts.add(tr("calls"))
         if (CornerPrefs.restKeyboard) parts.add(tr("typing"))
@@ -604,13 +777,10 @@ class CornersTab(private val a: Page) {
         if (apps.isNotEmpty()) parts.add(trf(if (apps.size == 1) "%d app" else "%d apps", apps.size))
         offSub.text = when {
             apps.isNotEmpty() && !Quiet.hasAccess(a) -> tr("Needs usage access to work. Tap to allow it.")
-            parts.isEmpty() -> tr("Never. Tap to rest corners on the lock screen, in apps, calls, fullscreen or while typing.")
+            parts.isEmpty() -> tr("Never. Tap to rest corners in apps, calls, fullscreen or while typing.")
             else -> parts.joinToString(" · ").replaceFirstChar { it.uppercase(L.locale()) }
         }
         offSub.setTextColor(if (apps.isNotEmpty() && !Quiet.hasAccess(a)) C.WARN else C.DIM)
-        lockNote.text = if (CornerPrefs.restLocked)
-            tr("Corners never show while the phone is locked, so nobody can open apps or change settings on a locked phone.")
-        else tr("Corners can show on the lock screen because 'While the phone is locked' is off in Step aside.")
 
         val rApps = CornerPrefs.resumeApps.filter { Apps.installed(it) }
         resumeSub.text = when {

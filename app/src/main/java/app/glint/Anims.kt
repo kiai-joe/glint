@@ -42,12 +42,21 @@ object Anims {
 
     private const val TAU = (2.0 * Math.PI).toFloat()
 
+    /**
+     * Seconds for the animations. It starts over every hour: counted from when the phone was last
+     * restarted, the number grows too large to hold small steps, and glows turn jerky after days.
+     */
+    fun clock(elapsedMs: Long): Float = (elapsedMs % 3_600_000L) / 1000f
+
     fun smooth(x: Float): Float {
         val c = x.coerceIn(0f, 1f)
         return c * c * (3f - 2f * c)
     }
 
-    fun endFade(f: Float): Float = min(smooth(f / 0.28f), smooth((1f - f) / 0.28f))
+    fun endFade(f: Float, fade: Float = 0.28f): Float = min(smooth(f / fade), smooth((1f - f) / fade))
+
+    /** Brightness along a bar filled to [fill]: full behind the front, a faint track ahead of it. */
+    fun filled(f: Float, fill: Float): Float = 0.2f + 0.8f * smooth((fill - f) / 0.03f + 0.5f)
     fun gauss(x: Float, s: Float): Float = exp(-(x * x) / (2f * s * s))
     private fun frac(x: Float): Float = x - floor(x)
     private fun hash(x: Float): Float = frac(sin(x * 12.9898f) * 43758.5453f)
@@ -196,7 +205,8 @@ object GlowPainter {
         cv: Canvas, edge: Int, edgeLine: Float, start: Float, len: Float,
         thick: Float, bloom: Float, color: Int, anim: String, t: Float,
         boost: Float = 1f, @Suppress("UNUSED_PARAMETER") segs: Int = 0, age: Float = 99f,
-        slot: Slot? = null, pulse: Float = 0f
+        slot: Slot? = null, pulse: Float = 0f,
+        bend: Bend? = null, fill: Float = -1f, fade: Float = 0.28f
     ) {
         val base = Anims.raw(anim, t) * boost + pulse * 0.5f
         val flashing = age < 0.9f
@@ -205,12 +215,22 @@ object GlowPainter {
         val inward = if (edge == 0 || edge == 2) 1f else -1f
         val reach = maxOf(bloom * 2.4f + thick, thick * 2f)
 
+        // a glow that runs into a rounded corner is drawn along the curve instead
+        val curved = bend != null && Curve.supported && bend.touches(edge, start, len)
+        val n = if (curved) bend!!.samples(edge, start, len, bentPos) else STOPS
+        val pos = if (curved) bentPos else this.pos
+        val cols = if (curved) bentCols else this.cols
+        val hazeCols = if (curved) bentHaze else this.hazeCols
+        val shineCols = if (curved) bentShine else this.shineCols
+
         // brightness and colour along the bar
         var peak = 0f
-        for (i in 0 until STOPS) {
+        for (i in 0 until n) {
             val f = pos[i]
             val flash = if (flashing) Anims.arrival(age, f) else 0f
-            val env = ((Anims.per(anim, t, f) * base + flash) * Anims.endFade(f)).coerceIn(0f, 1f)
+            // side bars fill from the bottom up, the others from left to right
+            val part = if (fill < 0f) 1f else Anims.filled(if (vertical) 1f - f else f, fill)
+            val env = ((Anims.per(anim, t, f) * base * part + flash) * Anims.endFade(f, fade)).coerceIn(0f, 1f)
             peak = maxOf(peak, env)
             val c0 = Anims.colorAt(anim, color, t, f)
             val c = when {
@@ -226,6 +246,7 @@ object GlowPainter {
         if (peak <= 0.02f) return
         // the haze reaches further when the light is brighter, like a real glow
         val reachNow = reach * (0.7f + 0.3f * peak) * (1f + 0.18f * pulse)
+        if (curved) { drawBent(cv, bend!!, edge, start, len, thick, reachNow, n); return }
         val inEnd = edgeLine + inward * reachNow
 
         val a0x = if (vertical) edgeLine else start
@@ -274,6 +295,36 @@ object GlowPainter {
         shine.shader = shineShader
         rect(vertical, edgeLine, edgeLine + inward * core, start, start + len)
         cv.drawRoundRect(r, core, core, shine)
+    }
+
+    // ---- along a rounded corner: a strip of triangles that follows the screen's outline
+
+    private const val LEVELS = 5
+    private val bentPos = FloatArray(Bend.MAX_SAMPLES)
+    private val bentCols = IntArray(Bend.MAX_SAMPLES)
+    private val bentHaze = IntArray(Bend.MAX_SAMPLES)
+    private val bentShine = IntArray(Bend.MAX_SAMPLES)
+    private val verts = FloatArray(Bend.MAX_SAMPLES * LEVELS * 2)
+    private val vertCols = IntArray(Bend.MAX_SAMPLES * LEVELS)
+    private val index = ShortArray((Bend.MAX_SAMPLES - 1) * (LEVELS - 1) * 6)
+    private val mesh = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+
+    /** Across the light, from the edge inward: where each level sits and how much of the colour it keeps. */
+    private val HAZE_LEVELS = floatArrayOf(1f, 0.61f, 0.24f, 0.07f, 0f)
+    private val BAR_P = floatArrayOf(0f, 0.85f, 1.1f)
+    private val BAR_A = floatArrayOf(1f, 1f, 0f)
+
+    private fun drawBent(cv: Canvas, b: Bend, edge: Int, start: Float, len: Float, thick: Float, reach: Float, n: Int) {
+        layer(cv, b, edge, start, len, reach, n, bentHaze, HAZE_P, HAZE_LEVELS)
+        layer(cv, b, edge, start, len, thick, n, bentCols, BAR_P, BAR_A)
+        layer(cv, b, edge, start, len, maxOf(thick * 0.38f, 1f), n, bentShine, BAR_P, BAR_A)
+    }
+
+    private fun layer(cv: Canvas, b: Bend, edge: Int, start: Float, len: Float, depth: Float, n: Int,
+                      colours: IntArray, levels: FloatArray, keep: FloatArray) {
+        val m = b.mesh(edge, start, len, depth, n, bentPos, colours, levels, keep, verts, vertCols, index)
+        cv.drawVertices(Canvas.VertexMode.TRIANGLES, n * levels.size * 2, verts, 0, null, 0,
+            vertCols, 0, index, 0, m, mesh)
     }
 
     private val HAZE_A = intArrayOf(0xFFFFFFFF.toInt(), 0x9CFFFFFF.toInt(), 0x3DFFFFFF, 0x12FFFFFF, 0x00FFFFFF)

@@ -153,4 +153,18 @@ class GlowGestureTest {
         assertTrue(g.move(943f, 502f))
         assertEquals(GlowGesture.Mode.OPENED, g.mode)
     }
+
+    @Test
+    fun holdingStillAsksForTheMenuAndDraggingDoesNot() {
+        val g = GlowGesture(10f, 20f, 40f, 300L)
+        g.down(5f, 500f, 0, 400f)
+        g.hold()
+        g.move(8f, 504f) // a resting finger is never perfectly still
+        assertEquals(GlowGesture.Up.HOLD_MENU, g.up(1000L, doubleTap = true, tapToOpen = true))
+        g.down(5f, 500f, 0, 400f)
+        g.hold()
+        g.move(5f, 560f)
+        g.move(5f, 502f) // dragged away and back again is still a drag
+        assertEquals(GlowGesture.Up.DRAG_END, g.up(2000L, doubleTap = true, tapToOpen = true))
+    }
 }

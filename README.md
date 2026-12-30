@@ -26,6 +26,18 @@ no ads, and no analytics. Notification data stays on the device.
 - **Edge glows per app or group** — choose the edge, position, length, thickness, bloom, colour, and
   animation for each app, or give several apps one shared glow. New glows start in the colour of
   the app's own launcher icon.
+- **Glows that tell you more** — give chosen people or group chats their own colour and animation
+  inside an app, see how many messages wait (one piece of light each, up to five), and spot a missed
+  call at once: red with a heartbeat until you have seen it. A glow moves while it is new, then
+  settles to a soft, still line. Set these under **Settings → What glows show**.
+- **Calls, progress and charging** — the whole edge lights in the caller's colour while the phone
+  rings, a glow fills up for downloads, deliveries and timers (when the app shares its progress in
+  its notification), and the bottom edge shows the battery level when you plug in.
+- **Any look** — any colour, or the app icon's own; speed and intensity for each animation; glows
+  that bend around the screen's rounded corners (Android 10+) and follow the light in the room.
+- **Later, or only at certain times** — hold a glow to snooze it for 15 minutes, an hour or until
+  morning; give a glow its own days and hours; and have an unread glow pulse once more after 10 or
+  30 minutes. Messages that arrive meanwhile are kept and light up when the glow is back.
 - **Peek without leaving what you are doing** — tap or swipe a glow to open its panel, or choose to
   open panels automatically when a message arrives. Read the
   latest message or conversation thread, expand older unread messages, reply using the app's own
@@ -76,12 +88,19 @@ no ads, and no analytics. Notification data stays on the device.
   quick tools, speed-dial contacts or glowing apps through a ring in the corner. Each corner can
   also run actions on a tap, hold, double-tap, or swipe up/down (toggle back to the last level,
   flashlight, copy the newest verification code, another ruler or picker, a tool, and more).
-  Overlap warnings flag corners or glows that get in each other's way, quick presets configure all
-  four corners at once, and guided calibration suggests a safe inset when the phone's Back gesture
-  takes the swipe. Corners can pause for 15 minutes, an hour, until morning, until the next unlock,
-  or until you resume; they come back automatically while charging, after a call, or in chosen apps.
-  Step aside can keep corners off the lock screen and away from calls, typing, fullscreen video
-  and games, landscape, and chosen apps.
+  Quick profile opens recent apps or saved app pairs, and the tools include media mute and volume
+  presets, panel shortcuts for Wi-Fi, Bluetooth and mobile data, camera and Glint shortcuts, and
+  accessibility-based screen off, power menu, screenshot and notification shade. Overlap warnings
+  flag corners or glows that get in each other's way, quick presets configure all four corners at
+  once, and guided calibration suggests a safe inset when the phone's Back gesture takes the swipe.
+  Copy a corner's setup to others, move it to the top or bottom, mirror the layout left/right or
+  reset all corners; choose which timer, timeout and volume stops appear on the rulers, and give
+  chosen apps their own per-corner swipe actions with app profiles. Reorder apps and tools in their
+  pickers, see the order and any missing permission on the corner tile, and use TalkBack actions on
+  the strips, rulers and pickers. Corners can pause for 15 minutes, an hour, until morning, until
+  the next unlock, or until you resume; they come back automatically while charging, after a call,
+  or in chosen apps. Corners never show or work while the phone is locked. Step aside can also keep
+  them away from calls, typing, fullscreen video and games, landscape, and chosen apps.
 - **Light and dark appearance** — follow the phone's theme or pick light or dark in Settings.
 - **English and Kiswahili** — follows the phone language or can be set manually.
 - **Screen-reader friendly** — glows, bubbles, peek-panel rows and stack cards, toggles, sliders,
@@ -94,9 +113,12 @@ no ads, and no analytics. Notification data stays on the device.
 - **Draw over other apps** — used for the edge glow, peek panel, and bubbles. The accessibility
   service can stand in while it is enabled.
 - **Accessibility service** — optional, recommended for lock-screen glows and used for Corners'
-  keyboard/fullscreen Step aside checks. It draws above the lock screen and reads only window types
-  and bounds; Glint never reads screen content, text, nodes, or what you type.
-- **Usage access** — optional, only for “Quiet while using”.
+  keyboard/fullscreen Step aside checks and one-tap global actions (screen off, power menu,
+  screenshot, notification shade). It draws above the lock screen and reads only window types and
+  bounds; Glint never reads screen content, text, nodes, accessibility event payloads, or what you
+  type.
+- **Usage access** — optional, for “Quiet while using”, Step aside in chosen apps, app profiles and
+  recent apps in Quick profile. Only which app is in front is read.
 - **Battery optimisation exemption** — optional, for phones that pause background apps.
 - **Full-screen notifications** — optional, used as the fallback route for the lock-screen view;
   on Android 14 and newer this permission may need to be enabled separately.
@@ -211,7 +233,11 @@ at your keystore; without a valid keystore the release APK is unsigned.
 | --- | --- |
 | `EdgeListener` | `NotificationListenerService`; receives notification events and builds in-memory rows |
 | `NotifBuffer` | In-memory unread messages per glow, thread previews, and the pure stacking logic |
-| `Rules` | Quiet hours, per-glow filters, and wake gating |
+| `Look` (`Bend`, `Curve`, `Ambient`, `Tune`) | Rounded-corner geometry, light sensor, and per-animation speed and intensity |
+| `EdgeLight` | Whole-edge light for a ringing phone and the charging level |
+| `Later` (`Schedule`, `Snoozes`, `NextMoment`) | Per-glow hours, snoozes, and the alarm for reminders |
+| `Marks` / `Calm` | Which pieces of light a glow shows (people, count, missed calls), and when it settles |
+| `Rules` | Quiet hours, per-glow filters, missed-call detection, and wake gating |
 | `GlowController` | Owns overlay windows, glow animation, peek panels, bubbles, drag/dock, and lock-screen gating |
 | `GlowLayout` | Pure, unit-tested glow segment layout, overlap sharing, and peek-panel placement |
 | `GlintAccess` | Accessibility service for lock-screen drawing and window-type checks (keyboard/fullscreen); never reads screen content |

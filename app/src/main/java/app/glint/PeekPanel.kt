@@ -118,7 +118,7 @@ object PeekPanel {
         val col = ui.vbox().apply { setPadding(c.dp(12), 0, c.dp(8), 0) }
         col.addView(ui.text(ui.user(g.label), 24f, C.TEXT, F.display).apply { isSingleLine = true; ellipsize = TextUtils.TruncateAt.END })
         col.addView(ui.dim(
-            if (rows.isEmpty()) tr("Nothing new") else trf("%d new · tap to open, swipe to clear", rows.sumOf { it.unread }), 12.5f
+            if (rows.isEmpty()) tr("Nothing new") else if (rows.all { it.fill != null }) tr("In progress") else trf("%d new · tap to open, swipe to clear", rows.sumOf { it.unread }), 12.5f
         ))
         head.addView(col, lin(0, WRAP, 1f))
         head.addView(FrameLayout(c).apply {
@@ -502,14 +502,15 @@ object PeekPanel {
         top.addView(ui.text(ui.user(r.title.ifBlank { Apps.label(r.pkg) }), 15f, C.TEXT, F.medium).apply {
             isSingleLine = true; ellipsize = TextUtils.TruncateAt.END
         }, lin(0, WRAP, 1f))
-        top.addView(ui.dim(timeAgo(r.at), 11.5f).apply { setPadding(c.dp(10), 0, 0, 0) })
+        val stamp = if (r.fill?.known == true) trf("%d%%", r.fill.percent()) else timeAgo(r.at)
+        top.addView(ui.dim(ui.user(stamp), 11.5f).apply { setPadding(c.dp(10), 0, 0, 0) })
         box.addView(top)
         // screen readers hear the whole row as one item: sender, message, age
         val desc = android.text.SpannableStringBuilder()
             .append(r.title.ifBlank { Apps.label(r.pkg) }).append(". ")
         if (r.groupChat && !r.sender.isNullOrBlank()) desc.append(r.sender).append(": ")
         if (r.text.isNotBlank()) desc.append(r.text).append(". ")
-        desc.append(timeAgo(r.at))
+        desc.append(stamp)
         box.contentDescription = ui.user(desc)
         if (r.thread.size > 1) box.addView(threadView(c, ui, g, r))
         else if (r.text.isNotBlank()) {

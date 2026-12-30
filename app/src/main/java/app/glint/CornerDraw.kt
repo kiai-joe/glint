@@ -9,7 +9,9 @@ import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
+import android.os.Bundle
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -40,6 +42,12 @@ fun cornerIcon(key: String): Int = when (key) {
     "airplane" -> R.drawable.lc_airplane
     "coffee" -> R.drawable.lc_coffee
     "copy" -> R.drawable.lc_copy
+    "layers" -> R.drawable.lc_layers
+    "volume_off" -> R.drawable.lc_volume_off
+    "signal" -> R.drawable.lc_signal
+    "power" -> R.drawable.lc_power
+    "camera" -> R.drawable.lc_camera
+    "lock" -> R.drawable.lc_lock
     else -> R.drawable.lc_sparkles
 }
 
@@ -76,6 +84,45 @@ class RulerView(c: Context, private val frame: CornerFrame, private val scale: C
     /** How to use it, when it was opened with a tap. */
     var hint: String? = null
         set(v) { field = v; invalidate() }
+    /** TalkBack adjust callback; set by the corner session. */
+    var onA11yChange: ((Int) -> Unit)? = null
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        val cur = pos.roundToInt().coerceIn(scale.min, scale.max)
+        info.className = "android.widget.SeekBar"
+        info.contentDescription = scale.title(cur) + ", " + scale.big(cur)
+        @Suppress("DEPRECATION")
+        info.rangeInfo = AccessibilityNodeInfo.RangeInfo.obtain(
+            AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT, scale.min.toFloat(), scale.max.toFloat(), cur.toFloat()
+        )
+        if (onA11yChange != null) {
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS)
+        }
+    }
+
+    override fun performAccessibilityAction(action: Int, args: Bundle?): Boolean {
+        val cb = onA11yChange ?: return super.performAccessibilityAction(action, args)
+        fun set(nv: Int): Boolean {
+            val v = nv.coerceIn(scale.min, scale.max)
+            pos = v.toFloat()
+            cb(v)
+            sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_SELECTED)
+            return true
+        }
+        return when (action) {
+            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> set(pos.roundToInt() + 1)
+            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> set(pos.roundToInt() - 1)
+            AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id -> {
+                val v = args?.getFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE)?.roundToInt()
+                    ?: return true
+                set(v)
+            }
+            else -> super.performAccessibilityAction(action, args)
+        }
+    }
 
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val t = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -183,6 +230,29 @@ class PickItem(
 class PickerView(c: Context, private val frame: CornerFrame, val items: List<PickItem>, private val hint: String) : View(c) {
     var pos = 0f
         set(v) { field = v; invalidate() }
+    var onA11yStep: ((Int) -> Unit)? = null
+    var onA11yChoose: (() -> Unit)? = null
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        val it = items[index()]
+        info.className = "android.widget.ListView"
+        info.contentDescription = tr("Picker") + ", " + if (it.cancel) hint else it.label
+        if (onA11yStep != null) {
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+        }
+        if (onA11yChoose != null) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK)
+    }
+
+    override fun performAccessibilityAction(action: Int, args: Bundle?): Boolean {
+        when (action) {
+            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> { onA11yStep?.invoke(1); return true }
+            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> { onA11yStep?.invoke(-1); return true }
+            AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK.id -> { onA11yChoose?.invoke(); return true }
+        }
+        return super.performAccessibilityAction(action, args)
+    }
 
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val t = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -309,18 +379,53 @@ class PickerView(c: Context, private val frame: CornerFrame, val items: List<Pic
 class ZoneLine(c: Context, val left: Boolean) : View(c) {
     var color = D.ACCENT
     var show = true
+    /** TalkBack click runs the main gesture (tap or open the ruler/picker). */
+    var onTapAction: (() -> Unit)? = null
+    /** Extra TalkBack actions: spoken label to callback. */
+    var customActions: List<Pair<String, () -> Unit>> = emptyList()
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
     init {
         isClickable = true
         isFocusable = true
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
     }
     override fun performClick(): Boolean = super.performClick()
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        info.className = "android.widget.Button"
+        info.isClickable = true
+        info.isFocusable = true
+        if (onTapAction != null) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK)
+        customActions.forEachIndexed { i, (label, _) ->
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction(CUSTOM_BASE + i, label))
+        }
+    }
+
+    override fun performAccessibilityAction(action: Int, args: Bundle?): Boolean {
+        if (action == AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK.id) {
+            performClick()
+            onTapAction?.invoke()
+            return true
+        }
+        val i = action - CUSTOM_BASE
+        if (i in customActions.indices) {
+            customActions[i].second()
+            return true
+        }
+        return super.performAccessibilityAction(action, args)
+    }
+
     override fun onDraw(cv: Canvas) {
         if (!show) return
         val d = context.resources.displayMetrics.density
         p.color = color; p.strokeWidth = 3 * d
         val x = if (left) 1.5f * d else width - 1.5f * d
         cv.drawLine(x, 3 * d, x, height - 3 * d, p)
+    }
+
+    companion object {
+        private const val CUSTOM_BASE = 10_000
     }
 }
 

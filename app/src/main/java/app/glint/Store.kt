@@ -34,8 +34,16 @@ data class Glow(
     /** Drop messages that look like one-time codes or verification texts. */
     var skipOtp: Boolean = false,
     /** Messages containing any of these words never glow. */
-    var muted: MutableList<String> = mutableListOf()
+    var muted: MutableList<String> = mutableListOf(),
+    /** People with their own colour inside this glow. */
+    var people: MutableList<Person> = mutableListOf(),
+    /** Speed and intensity for animations that were changed from their usual selves. */
+    var tuning: MutableMap<String, Tune> = mutableMapOf(),
+    /** The days and hours this glow may light. */
+    var schedule: Schedule = Schedule()
 ) {
+    fun tune(anim: String): Tune = tuning[anim] ?: Tune.NORMAL
+
     fun edgeName(): String = tr(EDGES[edge.coerceIn(0, 3)].lowercase() + " edge")
 
     fun filter() = Rules.Filter(starredOnly, skipOtp, muted)
@@ -47,6 +55,13 @@ data class Glow(
         .put("animation", animation).put("enabled", enabled).put("priority", priority)
         .put("starred_only", starredOnly).put("skip_otp", skipOtp)
         .put("muted", JSONArray(muted))
+        .put("people", JSONArray(people.map { it.toJson() }))
+        .put("tuning", JSONObject().also { o ->
+            for ((a, t) in tuning) if (t != Tune.NORMAL) o.put(a, JSONArray(listOf(t.speed, t.power)))
+        })
+        .put("schedule", schedule.toJson())
+        // colours saved from here on are exactly what was picked, never a swatch from the first palette
+        .put("palette", 2)
 
     companion object {
         val EDGES = listOf("Left", "Right", "Top", "Bottom")
@@ -80,7 +95,9 @@ data class Glow(
                 length = bounded(o.optDouble("length", 0.18), 0.18f, 0.05f, 0.90f),
                 thickness = o.optInt("thickness", 5).coerceIn(2, 16),
                 bloom = o.optInt("bloom", 22).coerceIn(0, 40),
-                color = GlowPalette.upgrade(o.optInt("color", GlowPalette.swatches[0])),
+                color = o.optInt("color", GlowPalette.swatches[0]).let {
+                    if (o.optInt("palette", 1) >= 2) it or (0xFF shl 24) else GlowPalette.upgrade(it)
+                },
                 animation = o.optString("animation", "Breathe").let { if (it in Anims.ALL) it else "Breathe" },
                 enabled = o.optBoolean("enabled", true),
                 priority = o.optBoolean("priority", false),
@@ -92,7 +109,16 @@ data class Glow(
                         val w = m.optString(i, "").trim()
                         if (w.isNotEmpty()) add(w)
                     }
-                }
+                },
+                people = Person.listFrom(o.optJSONArray("people")),
+                tuning = mutableMapOf<String, Tune>().apply {
+                    val t = o.optJSONObject("tuning")
+                    if (t != null) for (a in Anims.ALL) {
+                        val v = t.optJSONArray(a) ?: continue
+                        put(a, Tune(v.optInt(0, 100).coerceIn(Tune.SPEED), v.optInt(1, 100).coerceIn(Tune.POWER)))
+                    }
+                },
+                schedule = Schedule.fromJson(o.optJSONObject("schedule"))
             )
         }
     }
@@ -138,6 +164,32 @@ object Prefs {
     var doubleTap: Boolean get() = b("double_tap", true); set(v) = pb("double_tap", v)
     /** Glows draw at half strength while quiet hours hold the screen. */
     var nightDim: Boolean get() = b("night_dim", true); set(v) = pb("night_dim", v)
+    /** Seconds a glow moves before it holds a soft, still line; 0 keeps it moving. */
+    var settleAfter: Int
+        get() = i("settle_after", Calm.DEFAULT).takeIf { it in Calm.OPTIONS } ?: Calm.DEFAULT
+        set(v) = pi("settle_after", v)
+    /** One piece of light for each message waiting. */
+    var showCount: Boolean get() = b("show_count", true); set(v) = pb("show_count", v)
+    /** Missed calls are always red with a heartbeat. */
+    var markCalls: Boolean get() = b("mark_calls", true); set(v) = pb("mark_calls", v)
+    /** Fill a glow for downloads, deliveries and timers. */
+    var showProgress: Boolean get() = b("show_progress", true); set(v) = pb("show_progress", v)
+    /** Light the whole edge while the phone rings. */
+    var ringGlow: Boolean get() = b("ring_glow", true); set(v) = pb("ring_glow", v)
+    /** Show the battery level for a moment when the phone is plugged in. */
+    var chargeGlow: Boolean get() = b("charge_glow", true); set(v) = pb("charge_glow", v)
+    /** Minutes until an unread glow pulses once more; 0 never. */
+    var remindAfter: Int
+        get() = i("remind_after", 0).takeIf { it in REMIND_OPTIONS } ?: 0
+        set(v) = pi("remind_after", v)
+    val REMIND_OPTIONS = listOf(0, 10, 30)
+    /** Bend glows around the screen's rounded corners. */
+    var curveOn: Boolean get() = b("curve_on", true); set(v) = pb("curve_on", v)
+    /** Corner size in dp; 0 uses what the phone reports. */
+    var curveSize: Int get() = i("curve_size", 0).coerceIn(0, CURVE_MAX); set(v) = pi("curve_size", v)
+    const val CURVE_MAX = 80
+    /** Softer glows in the dark, stronger in sunlight. */
+    var adaptLight: Boolean get() = b("adapt_light", true); set(v) = pb("adapt_light", v)
     /** Keep an on-device log of what arrived. Off until the user turns it on. */
     var historyOn: Boolean get() = b("history_on", false); set(v) = pb("history_on", v)
     // display & accessibility
@@ -175,7 +227,10 @@ object Prefs {
         "quiet_apps", "quiet_hours", "quiet_start", "quiet_end",
         "priority_only", "double_tap", "night_dim", "history_on",
         "reduce_motion", "high_contrast", "wide_touch", "announce", "haptic_level",
-        "paused", "reply_templates", "theme"
+        "paused", "reply_templates", "theme",
+        "settle_after", "show_count", "mark_calls",
+        "show_progress", "ring_glow", "charge_glow", "remind_after",
+        "curve_on", "curve_size", "adapt_light"
     )
 
     internal fun raw(): SharedPreferences = sp
@@ -366,7 +421,7 @@ object Apps {
         runCatching { ctx.packageManager.getApplicationInfo(pkg, 0); true }.getOrDefault(false)
 
     /**
-     * The dominant colour of [pkg]'s launcher icon, mapped to the glow palette — used as the
+     * The dominant colour of [pkg]'s launcher icon, bright enough to glow — used as the
      * default glow colour so each new glow already looks like its app. Null when the icon is
      * flat grey, missing, or unreadable; callers then fall back to the palette rotation.
      */
@@ -383,6 +438,8 @@ object Apps {
             d.setBounds(0, 0, s, s)
             d.draw(canvas)
             val votes = IntArray(GlowPalette.swatches.size)
+            // sums per swatch, so the winner can be the icon's own shade rather than the nearest preset
+            val sums = Array(votes.size) { IntArray(3) }
             val hsv = FloatArray(3)
             for (y in 0 until s) for (x in 0 until s) {
                 val px = bmp.getPixel(x, y)
@@ -390,11 +447,20 @@ object Apps {
                 android.graphics.Color.colorToHSV(px, hsv)
                 // only saturated, visible pixels vote: greys, whites and blacks keep the palette default
                 if (hsv[1] < 0.25f || hsv[2] < 0.2f) continue
-                votes[GlowPalette.closestIndex(hsv[0], hsv[1], hsv[2])]++
+                val at = GlowPalette.closestIndex(hsv[0], hsv[1], hsv[2])
+                votes[at]++
+                sums[at][0] += android.graphics.Color.red(px)
+                sums[at][1] += android.graphics.Color.green(px)
+                sums[at][2] += android.graphics.Color.blue(px)
             }
             val result = votes.indices.maxByOrNull { votes[it] }
                 ?.takeIf { votes[it] > 0 }
-                ?.let { GlowPalette.swatches[it] }
+                ?.let {
+                    android.graphics.Color.RGBToHSV(sums[it][0] / votes[it], sums[it][1] / votes[it], sums[it][2] / votes[it], hsv)
+                    // light on a screen edge: a dull or dark shade would hardly show
+                    hsv[1] = maxOf(hsv[1], 0.45f); hsv[2] = maxOf(hsv[2], 0.78f)
+                    android.graphics.Color.HSVToColor(hsv)
+                }
             bmp.recycle()
             result
         }.getOrNull()?.let {

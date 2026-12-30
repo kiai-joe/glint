@@ -165,4 +165,58 @@ class CornersTest {
         assertNull(Backup.parse(backup("""{"corners":"[{\"id\":0,\"act\":\"teleport\"}]"}""")))
         assertNull(Backup.parse(backup("""{"hint_color":9}""")))
     }
+
+    @Test
+    fun bulkLayoutToolsKeepPickedData() {
+        val base = Corners.IDS.map { Corners.Corner.defaults(it) }
+        val custom = base.map { c -> if (c.id == Corners.TL) c.copy(act = Corners.Act.PROFILE, apps = listOf("com.a")) else c }
+        val mirrored = Corners.mirror(custom)
+        assertEquals(custom[Corners.TL], mirrored[Corners.TR].copy(id = Corners.TL))
+        assertEquals(custom[Corners.TR], mirrored[Corners.TL].copy(id = Corners.TR))
+        val copied = Corners.copyTo(custom, Corners.TL, setOf(Corners.BR))
+        assertEquals(Corners.Act.PROFILE, copied[Corners.BR].act)
+        assertEquals(listOf("com.a"), copied[Corners.BR].apps)
+        assertEquals(custom[Corners.TL].act, Corners.mirror(Corners.mirror(custom))[Corners.TL].act)
+    }
+
+    @Test
+    fun rulerStopsValidateStrictly() {
+        assertTrue(Corners.validStops("30,60,120", Corners.TIMEOUT_OPTIONS))
+        assertFalse(Corners.validStops("30,30", Corners.TIMEOUT_OPTIONS))
+        assertFalse(Corners.validStops("30,", Corners.TIMEOUT_OPTIONS))
+        assertFalse(Corners.validStops("7", Corners.TIMEOUT_OPTIONS))
+        assertEquals(listOf(30, 60), Corners.stops("60,30", Corners.TIMEOUT_OPTIONS, Corners.DEFAULT_TIMEOUT_STOPS))
+        assertEquals(Corners.DEFAULT_TIMEOUT_STOPS, Corners.stops("junk", Corners.TIMEOUT_OPTIONS, Corners.DEFAULT_TIMEOUT_STOPS))
+        assertEquals("30,60", Corners.stopsText(listOf(30, 60)))
+    }
+
+    @Test
+    fun profilesAndPairsRoundTripAndRejectBadInput() {
+        val profile = Corners.AppProfile("com.camera", mapOf(Corners.TR to Corners.Act.TOOLS))
+        val back = Corners.parseProfiles(Corners.profilesJson(listOf(profile)))!!.single()
+        assertEquals(profile, back)
+        assertNull(Corners.parseProfiles("""[{"pkg":"com.camera","acts":{"1":"nope"}}]"""))
+        assertNull(Corners.parseProfiles("""[{"pkg":"com.camera","acts":{"9":"media"}}]"""))
+        assertNull(Corners.parseProfiles("""[{"pkg":"com.camera","acts":{}}]"""))
+        assertNull(Corners.parseProfiles("""[{"pkg":"com.a","acts":{"0":"media"}},{"pkg":"com.a","acts":{"1":"media"}}]"""))
+        val pair = Corners.AppPair("com.a", "com.b")
+        assertEquals(listOf(pair), Corners.parsePairs(Corners.pairsJson(listOf(pair))))
+        assertNull(Corners.parsePairs("""[{"first":"com.a","second":"com.a"}]"""))
+        assertNull(Corners.parsePairs("""[{"first":"com.a","second":"com.b"},{"first":"com.b","second":"com.a"}]"""))
+    }
+
+    @Test
+    fun newToolsAndQuickProfileSurviveRoundTrip() {
+        val c = Corners.Corner.defaults(Corners.TR).copy(
+            act = Corners.Act.PROFILE,
+            tools = listOf("mute", "volume_preset", "mobile_data", "screen_off", "power_menu", "screenshot", "shade", "open_glint", "camera"),
+            doubleTap = "tool:screenshot"
+        )
+        val back = Corners.parse(JSONArray(listOf(c.toJson())).toString())!!.single()
+        assertEquals(c.tools, back.tools)
+        assertEquals(c.act, back.act)
+        assertEquals(c.doubleTap, back.doubleTap)
+        assertNotNull(Corners.Tool.of("screen_off"))
+        assertNotNull(Corners.Tool.of("camera"))
+    }
 }

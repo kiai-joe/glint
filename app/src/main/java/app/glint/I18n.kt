@@ -871,6 +871,7 @@ private val SW: Map<String, String> = mapOf(
     "While sideways" to "Simu ikiwa imelazwa",
     "in %d app" to "kwenye programu %d",
     "in %d apps" to "kwenye programu %d",
+    "Never. Tap to rest corners in apps, calls, fullscreen or while typing." to "Kamwe. Gusa kupumzisha pembe kwenye programu, simu, skrini nzima au unapoandika.",
     "Never. Tap to rest corners sideways or in chosen apps." to "Kamwe. Gusa kupumzisha pembe simu ikilazwa au kwenye programu ulizochagua.",
     "Times when corners get out of the way. They come back by themselves." to "Nyakati pembe zinapojiweka kando. Zinarudi zenyewe.",
     "While the phone is sideways" to "Simu ikiwa imelazwa",
@@ -997,5 +998,164 @@ private val SW: Map<String, String> = mapOf(
     "Move up" to "Sogeza juu",
     "Move down" to "Sogeza chini",
     "%d reply" to "jibu %d",
-    "%d replies" to "majibu %d"
+    "%d replies" to "majibu %d",
+
+    // ---- corners: layout, ruler stops, app profiles
+    "Mirror left and right" to "Geuza kushoto na kulia",
+    "Swaps the left corners with the right ones, for the other hand." to "Hubadilisha pembe za kushoto na za kulia, kwa mkono mwingine.",
+    "Reset all corners" to "Rejesha pembe zote",
+    "Back to the starting setup. Hints, Step aside and other settings stay as they are." to "Rudi kwenye mpangilio wa mwanzo. Vidokezo, Jiweke kando na mipangilio mingine hubaki kama ilivyo.",
+    "Mirror left and right?" to "Geuza kushoto na kulia?",
+    "Top left swaps with top right, and bottom left with bottom right. Each keeps its apps, tools and gestures." to "Juu kushoto hubadilishana na juu kulia, na chini kushoto na chini kulia. Kila moja hubaki na programu, zana na ishara zake.",
+    "Mirror" to "Geuza",
+    "Corners mirrored" to "Pembe zimegeuzwa",
+    "Reset all corners?" to "Rejesha pembe zote?",
+    "All four corners go back to their starting actions, gestures and positions, and lose the apps, tools and contacts picked for them. This can't be undone." to "Pembe zote nne hurudi kwenye vitendo, ishara na nafasi zao za mwanzo, na kupoteza programu, zana na anwani zilizochaguliwa. Hili haliwezi kutenduliwa.",
+    "Reset all" to "Rejesha zote",
+    "All corners reset" to "Pembe zote zimerejeshwa",
+    "Ruler stops" to "Vituo vya rula",
+    "Timer lengths" to "Urefu wa kipima muda",
+    "Screen timeouts" to "Muda wa skrini kuzima",
+    "Volume steps" to "Hatua za sauti",
+    "Pick the values the ruler stops on. Keep at least two." to "Chagua thamani ambazo rula husimama. Weka angalau mbili.",
+    "Pick at least two stops" to "Chagua angalau vituo viwili",
+    "All %d · %s" to "Zote %d · %s",
+    "App profiles" to "Wasifu wa programu",
+    "While one of these apps is open, its corners switch to the actions you pick. Everywhere else they work as usual." to "Programu mojawapo ikiwa wazi, pembe zake hubadilika kwenda vitendo unavyochagua. Kwingineko hufanya kazi kama kawaida.",
+    "Profiles switch only when Glint can tell which app is open." to "Wasifu hubadilika tu Glint inapoweza kujua programu iliyo wazi.",
+    "No app profiles yet. For example, give Maps' corners media volume, or Camera's corners quick tools." to "Bado hakuna wasifu wa programu. Kwa mfano, zipe pembe za Ramani sauti ya media, au pembe za Kamera zana za haraka.",
+    "Add app profile" to "Ongeza wasifu wa programu",
+    "Profile for which app?" to "Wasifu kwa programu ipi?",
+    "Needs %s" to "Inahitaji %s",
+    "Turn off" to "Zima",
+    "While this app is open, each corner below uses the action you pick here." to "Programu hii ikiwa wazi, kila pembe hapa chini hutumia kitendo unachochagua hapa.",
+    "Remove this profile" to "Ondoa wasifu huu",
+    "Corners in this app" to "Pembe kwenye programu hii",
+    "As usual (off · %s)" to "Kama kawaida (imezimwa · %s)",
+    "As usual (%s)" to "Kama kawaida (%s)",
+    "The profile switches on only when Glint can tell which app is open." to "Wasifu huwashwa tu Glint inapoweza kujua programu iliyo wazi.",
+    "Accessibility service" to "Huduma ya ufikivu",
+
+    // ---- people, settling, how many, missed calls
+    "What glows show" to "Kinachoonyeshwa na mwanga",
+    "Settle down after" to "Tulia baada ya",
+    "Never" to "Kamwe",
+    "%d s" to "Sek %d",
+    "never settle" to "haitulii",
+    "settle after %s" to "hutulia baada ya %s",
+    "how many" to "idadi",
+    "missed calls in red" to "simu zilizokosa kwa nyekundu",
+    "Glows keep moving until you read them. This uses more battery." to
+        "Mianga huendelea kusogea hadi usome. Hii hutumia betri zaidi.",
+    "A glow moves while it's new, then holds a soft, still line until you read it. A new message starts it moving again. Easier on your eyes and the battery." to
+        "Mwanga husogea ukiwa mpya, kisha hubaki mstari hafifu uliotulia hadi usome. Ujumbe mpya huufanya usogee tena. Ni nafuu kwa macho na betri.",
+    "Show how many" to "Onyesha idadi",
+    "One piece of light for each message waiting, up to five. Each takes the colour of whoever wrote." to
+        "Kipande kimoja cha mwanga kwa kila ujumbe unaosubiri, hadi vitano. Kila kimoja huchukua rangi ya aliyeandika.",
+    "A glow stays in one piece, however many are waiting. People with their own colour still get theirs." to
+        "Mwanga hubaki kipande kimoja, hata zikisubiri ngapi. Watu wenye rangi yao bado huonyeshwa kwa rangi hiyo.",
+    "Missed calls stand out" to "Simu zilizokosa zionekane wazi",
+    "Red with a heartbeat, whichever app the call came through. They keep beating until you've seen them." to
+        "Nyekundu yenye mapigo ya moyo, simu ikiingia kupitia programu yoyote. Huendelea kupiga hadi uzione.",
+    "Missed calls look like any other message." to "Simu zilizokosa huonekana kama ujumbe mwingine wowote.",
+    "Missed call" to "Simu iliyokosa",
+    "Add your Phone app" to "Ongeza programu yako ya Simu",
+    "Your Phone app has no glow yet, so its missed calls can't light up." to
+        "Programu yako ya Simu bado haina mwanga, kwa hivyo simu zilizokosa haziwezi kuwaka.",
+    "People" to "Watu",
+    "Give someone their own colour, so you know it's them before you look." to
+        "Mpe mtu rangi yake, ujue ni yeye kabla ya kutazama.",
+    "Add a person" to "Ongeza mtu",
+    "Edit person" to "Hariri mtu",
+    "Who" to "Nani",
+    "From contacts" to "Kutoka kwenye anwani",
+    "Use the name exactly as it appears in the notification. A group chat's name works too." to
+        "Tumia jina kama linavyoonekana kwenye arifa. Jina la kikundi cha gumzo pia linafaa.",
+    "Use the name exactly as it appears in the notification. The names above wrote to you recently." to
+        "Tumia jina kama linavyoonekana kwenye arifa. Majina yaliyo juu yamekuandikia hivi karibuni.",
+    "Their colour" to "Rangi yake",
+    "Their animation" to "Mwendo wake",
+    "Same as glow" to "Kama mwanga",
+    "Moves like the glow" to "Husogea kama mwanga",
+    "No contacts app found. Type the name instead." to "Hakuna programu ya anwani. Andika jina badala yake.",
+    "That contact has no name. Type it instead." to "Anwani hiyo haina jina. Liandike badala yake.",
+    "%s already has a colour here." to "%s tayari ana rangi hapa.",
+    "A glow can tell %d people apart. Remove someone first." to
+        "Mwanga unaweza kutofautisha watu %d. Ondoa mtu mmoja kwanza.",
+
+    // ---- colours, tuning, curve and light
+    "Any colour" to "Rangi yoyote",
+    "Match the icon" to "Fuata ikoni",
+    "This icon has no clear colour." to "Ikoni hii haina rangi dhahiri.",
+    "Colour code" to "Msimbo wa rangi",
+    "Hue" to "Rangi",
+    "Saturation" to "Ukolezi",
+    "Use it" to "Itumie",
+    "Speed" to "Kasi",
+    "Intensity" to "Nguvu",
+    "How glows look" to "Mwonekano wa mianga",
+    "bends around corners" to "hupinda kwenye pembe",
+    "follows the light" to "hufuata mwanga wa mazingira",
+    "Straight, always the same strength" to "Iliyonyooka, nguvu ileile daima",
+    "Follow the screen's curve" to "Fuata mviringo wa skrini",
+    "Glows near a corner bend around it." to "Mianga iliyo karibu na pembe huipinda.",
+    "Glows always run straight along their edge." to "Mianga hunyooka daima kwenye ukingo wake.",
+    "Corner size" to "Ukubwa wa pembe",
+    "Automatic" to "Kiotomatiki",
+    "Needs Android 10 or newer." to "Inahitaji Android 10 au mpya zaidi.",
+    "Glows run straight along their edge on this phone." to "Mianga hunyooka kwenye ukingo wake kwenye simu hii.",
+    "Glint uses the corner size your phone reports. Change it if a glow doesn't sit on the curve." to
+        "Glint hutumia ukubwa wa pembe unaoripotiwa na simu yako. Ubadilishe kama mwanga haukai kwenye mviringo.",
+    "Your phone doesn't report its corner size, so set it here until a glow near a corner sits on the curve." to
+        "Simu yako hairipoti ukubwa wa pembe zake, kwa hivyo uweke hapa hadi mwanga ulio karibu na pembe ukae kwenye mviringo.",
+    "Follow the light around you" to "Fuata mwanga unaokuzunguka",
+    "Softer in a dark room, stronger in sunlight. Uses the light sensor only while a glow is showing." to
+        "Hafifu kwenye chumba chenye giza, wenye nguvu juani. Hutumia kihisi cha mwanga tu mwanga unapoonekana.",
+    "Glows keep the same strength everywhere." to "Mianga hubaki na nguvu ileile kila mahali.",
+    "This phone has no light sensor." to "Simu hii haina kihisi cha mwanga.",
+
+    // ---- calls, progress, charging
+    "Ringing phone" to "Simu inapoita",
+    "The whole edge lights in the caller's colour while the phone rings. Works for any calling app that has a glow." to
+        "Ukingo wote huwaka kwa rangi ya anayepiga simu inapoita. Hufanya kazi kwa programu yoyote ya simu iliyo na mwanga.",
+    "Glows stay out of the way while the phone rings." to "Mianga hukaa kando simu inapoita.",
+    "Progress" to "Maendeleo",
+    "Downloads, deliveries and timers fill the glow of their app as they move along, if the app shares its progress." to
+        "Vipakuliwa, usafirishaji na vipima muda hujaza mwanga wa programu yao vinavyoendelea, programu ikishiriki maendeleo yake.",
+    "Things still under way don't light a glow." to "Mambo yanayoendelea hayawashi mwanga.",
+    "Charging" to "Kuchaji",
+    "The bottom edge shows the battery level for a few seconds when you plug in." to
+        "Ukingo wa chini huonyesha kiwango cha betri kwa sekunde chache unapochomeka chaja.",
+    "Nothing shows when you plug in." to "Hakuna kinachoonyeshwa unapochomeka chaja.",
+    "In progress" to "Inaendelea",
+    "%d%% done" to "%d%% imekamilika",
+
+    // ---- reminders, snooze, hours
+    "Remind me" to "Nikumbushe",
+    "remind after %s" to "kumbusha baada ya %s",
+    "A glow you haven't read stays lit, but doesn't ask again." to "Mwanga ambao hujausoma hubaki ukiwaka, lakini hauulizi tena.",
+    "If something is still unread by then, its glow pulses once more. It wakes the screen only if new messages may." to
+        "Ikiwa bado kuna kitu hakijasomwa kufikia wakati huo, mwanga wake hupiga mara moja tena. Huwasha skrini tu ikiwa ujumbe mpya unaruhusiwa.",
+    "Hold to snooze" to "Shikilia kuahirisha",
+    "Hold and drag to move it." to "Shikilia na uburute kuusogeza.",
+    "Snooze %s" to "Ahirisha %s",
+    "Snooze this glow" to "Ahirisha mwanga huu",
+    "Snoozed until %s" to "Imeahirishwa hadi %s",
+    "Snoozed until %s. Tap to end it now." to "Imeahirishwa hadi %s. Gusa kumaliza sasa.",
+    "Messages wait, then light up together. You can also hold the glow itself." to
+        "Ujumbe husubiri, kisha huwaka pamoja. Unaweza pia kushikilia mwanga wenyewe.",
+    "Undo" to "Tendua",
+    "Tap to undo" to "Gusa kutendua",
+    "15 minutes" to "Dakika 15",
+    "1 hour" to "Saa 1",
+    "When it glows" to "Wakati unapowaka",
+    "Only at certain times" to "Nyakati fulani tu",
+    "Outside these times messages are kept, and light up when the next one starts." to
+        "Nje ya nyakati hizi ujumbe huhifadhiwa, na huwaka wakati unaofuata unapoanza.",
+    "This glow can light at any time." to "Mwanga huu unaweza kuwaka wakati wowote.",
+    "From" to "Kuanzia",
+    "To" to "Hadi",
+    "next day" to "siku inayofuata",
+    "Every day" to "Kila siku",
+    "Off now" to "Imezimwa sasa"
 )

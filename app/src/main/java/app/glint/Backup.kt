@@ -35,14 +35,19 @@ object Backup {
         "reduce_motion" to "b", "high_contrast" to "b", "wide_touch" to "b", "announce" to "b",
         "wake_bri" to "i", "stay_on" to "i", "quiet_start" to "i", "quiet_end" to "i",
         "haptic_level" to "i",
+        "settle_after" to "i", "show_count" to "b", "mark_calls" to "b",
+        "show_progress" to "b", "ring_glow" to "b", "charge_glow" to "b", "remind_after" to "i",
+        "curve_on" to "b", "curve_size" to "i", "adapt_light" to "b",
         "language" to "s", "reply_templates" to "s", "theme" to "s",
         "quiet_apps" to "set",
         // corners
         "corners" to "s", "corners_on" to "b", "corners_paused" to "b", "corner_hints" to "b", "hint_color" to "i",
         "hint_alpha" to "i", "extra_dim" to "b", "corner_landscape" to "b", "corner_haptic" to "b",
         "corner_off_apps" to "set", "corners_intro" to "b", "tab" to "i",
-        "corner_rest_locked" to "b", "corner_rest_calls" to "b", "corner_rest_keyboard" to "b", "corner_rest_fullscreen" to "b",
-        "corner_resume_charge" to "b", "corner_resume_after_call" to "b", "corner_resume_apps" to "set"
+        "corner_rest_calls" to "b", "corner_rest_keyboard" to "b", "corner_rest_fullscreen" to "b",
+        "corner_resume_charge" to "b", "corner_resume_after_call" to "b", "corner_resume_apps" to "set",
+        "corner_timeout_stops" to "s", "corner_timer_stops" to "s", "corner_volume_stops" to "s",
+        "corner_profiles" to "s", "corner_app_pairs" to "s"
     )
 
     /** Corners remember the last brightness/volume level per action under `last_<act.id>`. */
@@ -177,6 +182,24 @@ object Backup {
             if (edge !in 0..3 || !position.isFinite() || position !in 0.0..1.0 ||
                 !length.isFinite() || length !in 0.05..0.90 || thickness !in 2..16 || bloom !in 0..40) return null
             if (item.optString("animation", "Breathe") !in Anims.ALL) return null
+            if (item.has("people")) {
+                val people = item.opt("people") as? JSONArray ?: return null
+                if (people.length() > Person.MAX) return null
+                for (j in 0 until people.length()) {
+                    val p = people.opt(j) as? JSONObject ?: return null
+                    if ((p.opt("name") as? String).isNullOrBlank() || p.opt("color") !is Number) return null
+                    if (p.optString("anim", "").let { it.isNotEmpty() && it !in Anims.ALL }) return null
+                }
+            }
+            if (item.has("tuning")) {
+                val tuning = item.opt("tuning") as? JSONObject ?: return null
+                for (a in tuning.keys()) {
+                    val v = tuning.opt(a) as? JSONArray ?: return null
+                    if (a !in Anims.ALL || v.length() != 2 || v.opt(0) !is Int || v.opt(1) !is Int) return null
+                    if (v.getInt(0) !in Tune.SPEED || v.getInt(1) !in Tune.POWER) return null
+                }
+            }
+            if (item.has("schedule") && (item.opt("schedule") as? JSONObject)?.let { Schedule.valid(it) } != true) return null
             val g = runCatching { Glow.fromJson(item) }.getOrNull() ?: return null
             if (g.id.isBlank() || g.label.isBlank() || !ids.add(g.id)) return null
             if (g.pkgs.size != rawPkgs.length()) return null
@@ -208,6 +231,9 @@ object Backup {
                         if (k == "hint_alpha" && i !in 10..100) return null
                         if (k == "tab" && i !in 0..2) return null
                         if (k == "haptic_level" && i !in 0..2) return null
+                        if (k == "settle_after" && i !in Calm.OPTIONS) return null
+                        if (k == "remind_after" && i !in Prefs.REMIND_OPTIONS) return null
+                        if (k == "curve_size" && i !in 0..Prefs.CURVE_MAX) return null
                         if (k.startsWith(LAST_PREFIX) && i !in -1..100) return null
                         i
                     }
@@ -217,6 +243,11 @@ object Backup {
                         if (k == "theme" && textValue !in setOf(Theme.SYSTEM, Theme.LIGHT, Theme.DARK)) return null
                         if (k == "reply_templates" && textValue.lines().count { it.isNotBlank() } > 5) return null
                         if (k == "corners" && Corners.parse(textValue) == null) return null
+                        if (k == "corner_timeout_stops" && !Corners.validStops(textValue, Corners.TIMEOUT_OPTIONS)) return null
+                        if (k == "corner_timer_stops" && !Corners.validStops(textValue, Corners.TIMER_OPTIONS)) return null
+                        if (k == "corner_volume_stops" && !Corners.validStops(textValue, Corners.VOLUME_OPTIONS)) return null
+                        if (k == "corner_profiles" && Corners.parseProfiles(textValue) == null) return null
+                        if (k == "corner_app_pairs" && Corners.parsePairs(textValue) == null) return null
                         textValue
                     }
                     else -> {

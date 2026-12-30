@@ -73,10 +73,16 @@ class CornerEditActivity : Page() {
                 setSpan(android.text.style.ForegroundColorSpan(C.ACCENT), s, length, 0)
                 setSpan(android.text.style.RelativeSizeSpan(0.7f), s, length, 0)
             } else a.title
-            acts.add(ui.item(cornerIcon(a.icon), title, a.sub, dot) {
+            // say on the action itself what it still needs, not only in the warning card
+            val miss = CornerActions.missing(a, this)
+            val sub = if (miss == null) tr(a.sub)
+                else tr(a.sub) + "\n" + trf("Needs %s", tr(CornerActions.permissionTitle(miss)))
+            val row = ui.item(cornerIcon(a.icon), title, sub, dot) {
                 if (a == corner.act) return@item
                 save(fixGestures(corner.copy(act = a), a))
-            })
+            }
+            if (miss != null) row.findViewWithTag<TextView>("sub")?.let { warnTail(it) }
+            acts.add(row)
         }
         body.addView(acts)
         extra(c)
@@ -103,6 +109,17 @@ class CornerEditActivity : Page() {
         w.add(slider("Width", 6, 48, c.width, { trf("%d dp", it) }) { save(corner.copy(width = it)) })
         w.add(slider("Distance from the edge", 0, 60, c.inset, { trf("%d dp", it) }) { save(corner.copy(inset = it, tested = 0)) })
         w.add(ui.note("If swiping here opens Back instead, move it a little away from the edge, or use Calibrate corners."))
+        val other = if (Corners.isTop(id)) id + 2 else id - 2
+        val atTop = Corners.isTop(id)
+        w.add(ui.item(R.drawable.lc_layers,
+            if (atTop) "Place at the bottom" else "Place at the top",
+            trf("Moves this setup to %s and swaps with the corner there.", tr(Corners.name(other)))) {
+            Corners.saveAll(Corners.swap(Corners.all(), id, other))
+            id = other
+            render()
+        })
+        w.add(ui.item(R.drawable.lc_copy, "Copy this corner to…",
+            "Apply this setup to one or more of the other corners.") { copyDialog(c) })
         body.addView(w)
 
         overlapWarning(c)?.let { msg ->
@@ -120,6 +137,34 @@ class CornerEditActivity : Page() {
 
     private fun slider(title: String, min: Int, max: Int, value: Int, f: (Int) -> String, set: (Int) -> Unit): View =
         sliderItem(null, title, min, max, value, f, onMove = { sliding = true }) { sliding = false; set(it) }
+
+    /** Multi-choice dialog to copy this corner's setup to other corners. */
+    private fun copyDialog(c: Corners.Corner) {
+        val targets = Corners.IDS.filter { it != c.id }
+        val picked = BooleanArray(targets.size)
+        val box = ui.vbox().apply {
+            background = GradientDrawable().apply { cornerRadius = dpf(18f); setColor(C.BG); setStroke(dp(1), C.LINE) }
+        }
+        targets.forEachIndexed { i, id ->
+            val t = Toggle(this).apply { desc = tr(Corners.name(id)) }
+            t.showState(false)
+            t.onChange = { picked[i] = it }
+            box.addView(ui.item(null, tr(Corners.name(id)), null, t))
+        }
+        Dialogs.builder(this)
+            .setTitle(tr("Copy this corner to…"))
+            .setView(box)
+            .setPositiveButton(tr("Copy")) { d, _ ->
+                val set = targets.filterIndexed { i, _ -> picked[i] }.toSet()
+                d.dismiss()
+                if (set.isNotEmpty()) {
+                    Corners.saveAll(Corners.copyTo(Corners.all(), c.id, set))
+                    render()
+                }
+            }
+            .setNegativeButton(tr("Cancel"), null)
+            .show()
+    }
 
     /** The box under the list: apps, tools or contacts for picker actions; a note for others. */
     private fun extra(c: Corners.Corner) {
@@ -166,6 +211,29 @@ class CornerEditActivity : Page() {
                 })
                 body.addView(card, lin(top = dp(12)))
             }
+            Corners.Act.PROFILE -> {
+                val card = ui.card()
+                card.add(ui.note("Slide to a recent app or an app pair you saved, lift to open it. Recent apps need usage access."))
+                val pairs = CornerPrefs.appPairs
+                pairs.forEachIndexed { i, pair ->
+                    card.add(ui.item(R.drawable.lc_layers, Apps.label(pair.first) + " + " + Apps.label(pair.second),
+                        tr("Opens both apps together"),
+                        ui.action("", R.drawable.lc_minus) {
+                            CornerPrefs.appPairs = pairs.filterIndexed { j, _ -> j != i }
+                            render()
+                        }.apply { contentDescription = tr("Remove") }))
+                }
+                if (pairs.size < 6) card.add(ui.vbox().apply {
+                    setPadding(dp(16), dp(12), dp(16), dp(16))
+                    addView(ui.button("Add app pair", primary = false, iconRes = R.drawable.lc_plus) { addPairDialog() })
+                    addView(ui.dim("Pick two apps to open side by side. Android decides if it can split the screen.", 12.5f), lin(top = dp(10)))
+                })
+                if (!Quiet.hasAccess(this)) card.add(ui.item(R.drawable.lc_shield_check, "Allow usage access",
+                    "Recent apps stay hidden without it.", ui.chevron()) {
+                    runCatching { startActivity(Quiet.settingsIntent()) }
+                })
+                body.addView(card, lin(top = dp(12)))
+            }
             else -> {
                 val note = when (c.act) {
                     Corners.Act.BRIGHTNESS -> if (CornerPrefs.extraDim)
@@ -176,18 +244,58 @@ class CornerEditActivity : Page() {
                     Corners.Act.TIMER -> "Lift to start a timer in your clock app. Glint doesn't run the timer itself."
                     else -> null
                 }
-                val need = CornerActions.needs(c.act)
                 val card = ui.card()
                 if (note != null) card.add(ui.note(note))
-                if (!CornerActions.granted(need, this) || (c.act == Corners.Act.RING || c.act == Corners.Act.NOTIF) && !CornerActions.hasDndAccess(this)) {
-                    val settings = need == "settings"
-                    card.add(ui.item(R.drawable.lc_shield_check, if (settings) "Allow Modify system settings" else "Works best with Do Not Disturb access",
-                        if (settings) "Android only lets apps change brightness and screen timeout with this." else
-                            "While Do Not Disturb is on, Android only lets apps with this access change this volume.", ui.chevron()) {
-                        runCatching { startActivity(if (settings) CornerActions.writeSettingsIntent(this) else CornerActions.dndIntent()) }
+                val missing = CornerActions.needsFor(c).filter { !CornerActions.granted(it, this) }
+                for (need in missing) {
+                    val (title, sub) = when (need) {
+                        "settings" -> "Allow Modify system settings" to "Android only lets apps change brightness, screen timeout and auto-rotate with this."
+                        "access" -> "Allow accessibility service" to "Needed for screen off, power menu, screenshot and the notification shade. Window-type checks only."
+                        "usage" -> "Allow usage access" to "Needed to tell which app is open, for app profiles and recent apps."
+                        else -> "Works best with Do Not Disturb access" to "While Do Not Disturb is on, Android only lets apps with this access change this volume."
+                    }
+                    card.add(ui.item(R.drawable.lc_shield_check, tr(title), tr(sub), ui.chevron()) {
+                        runCatching { startActivity(permissionIntent(need)) }
                     })
                 }
                 if (card.childCount > 0) body.addView(card, lin(top = dp(12)))
+            }
+        }
+    }
+
+    private fun permissionIntent(need: String): Intent = when (need) {
+        "settings" -> CornerActions.writeSettingsIntent(this)
+        "access" -> Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        "usage" -> Quiet.settingsIntent()
+        else -> CornerActions.dndIntent()
+    }
+
+    /** Two-step chooser from installed launcher apps to save an app pair. */
+    private fun addPairDialog() {
+        val list = Apps.launchable()
+        if (list.size < 2) {
+            android.widget.Toast.makeText(this, tr("Not enough apps to make a pair"), android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        val names = list.map { it.label }.toTypedArray()
+        fun pick(title: String, skip: String?, done: (String) -> Unit) {
+            val idx = list.mapIndexedNotNull { i, info -> if (info.pkg != skip) i else null }
+            Dialogs.builder(this)
+                .setTitle(tr(title))
+                .setSingleChoiceItems(idx.map { names[it] }.toTypedArray(), -1) { d, which ->
+                    d.dismiss(); done(list[idx[which]].pkg)
+                }
+                .setNegativeButton(tr("Cancel"), null)
+                .show()
+        }
+        pick("First app", null) { first ->
+            pick("Second app", first) { second ->
+                val pair = Corners.AppPair(first, second)
+                val pairs = CornerPrefs.appPairs
+                val key = listOf(first, second).sorted().joinToString("|")
+                if (pairs.none { listOf(it.first, it.second).sorted().joinToString("|") == key })
+                    CornerPrefs.appPairs = (pairs + pair).take(6)
+                render()
             }
         }
     }
@@ -206,11 +314,13 @@ class CornerEditActivity : Page() {
 
     private fun gestureRow(title: String, value: String, set: (String) -> Unit): View {
         val v = ui.text(tr(Corners.gestureTitle(value)), 14f, C.ACCENT, F.medium).apply { setPadding(dp(10), 0, dp(4), 0) }
-        return ui.item(null, title, tr(Corners.gestureSub(value, corner)), ui.hbox().apply { addView(v); addView(ui.chevron()) }) {
+        val miss = gestureMissing(value)
+        val sub = tr(Corners.gestureSub(value, corner))
+        return ui.item(null, title, if (miss == null) sub else needsLine(sub, miss), ui.hbox().apply { addView(v); addView(ui.chevron()) }) {
             val choices = Corners.gestureChoices(corner)
             if (value !in choices) {
                 // A gesture saved on another action can stay valid until it is changed.
-                val names = (listOf(value) + choices).map { tr(Corners.gestureTitle(it)) }.toTypedArray()
+                val names = (listOf(value) + choices).map { choiceName(it) }.toTypedArray()
                 val all = listOf(value) + choices
                 Dialogs.builder(this)
                     .setTitle(tr(title))
@@ -218,7 +328,7 @@ class CornerEditActivity : Page() {
                     .setNegativeButton(tr("Cancel"), null)
                     .show()
             } else {
-                val names = choices.map { tr(Corners.gestureTitle(it)) }.toTypedArray()
+                val names = choices.map { choiceName(it) }.toTypedArray()
                 Dialogs.builder(this)
                     .setTitle(tr(title))
                     .setSingleChoiceItems(names, choices.indexOf(value)) { d, which ->
@@ -228,6 +338,20 @@ class CornerEditActivity : Page() {
                     .show()
             }
         }
+    }
+
+    /** The permission a gesture's tool or action still needs, or null. */
+    private fun gestureMissing(g: String): String? = when {
+        g.startsWith("tool:") -> Corners.Tool.of(g.removePrefix("tool:"))?.let { CornerActions.missing(it, this) }
+        g.startsWith("act:") -> CornerActions.missing(Corners.Act.of(g.removePrefix("act:")), this)
+        else -> null
+    }
+
+    /** A gesture's name in the chooser, with "needs …" when it can't work yet. */
+    private fun choiceName(g: String): CharSequence {
+        val name = tr(Corners.gestureTitle(g))
+        val miss = gestureMissing(g) ?: return name
+        return needsLine(name, miss)
     }
 
     /** A glow or another corner on the same side that shares this corner's spot. */
@@ -305,10 +429,6 @@ class CornerChooseActivity : Page() {
         if (mode == OFF_APPS) {
             root.addView(ui.dim("Times when corners get out of the way. They come back by themselves.", 14.5f))
             root.addView(ui.card().apply {
-                add(toggleItem(R.drawable.lc_lock, "While the phone is locked",
-                    "Corners step aside on the lock screen.",
-                    "Corners stay available on the lock screen.",
-                    read = { CornerPrefs.restLocked }, write = { CornerPrefs.restLocked = it; CornerController.rebuild() }))
                 add(toggleItem(R.drawable.lc_rotate_cw_square, "While the phone is sideways",
                     "Corners sleep in landscape, for games and videos.",
                     "Corners work whichever way the phone is turned.",
@@ -399,7 +519,12 @@ class CornerChooseActivity : Page() {
         else ui.icon(key, 36)
 
     private fun title(key: String): CharSequence = if (mode == TOOLS) tr(Corners.Tool.of(key)?.title ?: key) else ui.user(Apps.label(key))
-    private fun sub(key: String): String? = if (mode == TOOLS) Corners.Tool.of(key)?.sub?.let { tr(it) } else null
+    private fun sub(key: String): CharSequence? {
+        if (mode != TOOLS) return null
+        val t = Corners.Tool.of(key) ?: return null
+        val miss = CornerActions.missing(t, this) ?: return tr(CornerActions.plainSub(t))
+        return needsLine(tr(CornerActions.plainSub(t)), miss)
+    }
 
     private fun render() {
         val list = chosen()
@@ -690,5 +815,23 @@ class CalibrateActivity : Page() {
     @SuppressLint("GestureBackNavigation") // API 33+ back is handled by the OnBackInvokedCallback above
     override fun onBackPressed() {
         if (testing >= 0) backTook() else super.onBackPressed()
+    }
+}
+
+/** "Description\nNeeds X" with the second line in the warning colour. */
+fun needsLine(text: String, need: String): CharSequence = android.text.SpannableStringBuilder(text).apply {
+    append("\n")
+    val s = length
+    append(trf("Needs %s", tr(CornerActions.permissionTitle(need))))
+    setSpan(android.text.style.ForegroundColorSpan(C.WARN), s, length, 0)
+}
+
+/** Colours the last line of a subtitle (the "Needs …" note) in the warning colour. */
+fun warnTail(t: TextView) {
+    val text = t.text.toString()
+    val at = text.lastIndexOf('\n')
+    if (at < 0) return
+    t.text = android.text.SpannableStringBuilder(text).apply {
+        setSpan(android.text.style.ForegroundColorSpan(C.WARN), at + 1, length, 0)
     }
 }

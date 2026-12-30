@@ -19,6 +19,12 @@ class GlintAccess : AccessibilityService() {
         @Volatile private var active: GlintAccess? = null
         fun connected(): Boolean = active != null
 
+        /** Runs one Android global action (lock screen, power menu, notifications, screenshot). */
+        fun globalAction(action: Int): Boolean {
+            val s = active ?: return false
+            return runCatching { s.performGlobalAction(action) }.getOrDefault(false)
+        }
+
         /** True when an IME window is on screen. Only the window type is read, never its contents. */
         fun keyboardOpen(): Boolean {
             val s = active ?: return false
@@ -60,7 +66,7 @@ class GlintAccess : AccessibilityService() {
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             Waker.screenChanged()
-            if (i.action == Intent.ACTION_SCREEN_OFF) GlowController.closePanel(clearRead = false)
+            if (i.action == Intent.ACTION_SCREEN_OFF) { GlowController.closePanel(clearRead = false); GlowController.syncLight() }
             if (i.action == Intent.ACTION_SCREEN_ON) GlowController.resumeFrames()
             if (!EdgeListener.connected()) Keeper.check(c)
         }
@@ -88,10 +94,11 @@ class GlintAccess : AccessibilityService() {
 
     /**
      * Only window layers change here. Never read the event's text or nodes; wake a quick
-     * window-type check so Step aside reacts as the keyboard opens or closes.
+     * window-type check and a foreground-app query so Step aside and app profiles react promptly.
      */
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         CornerController.windowsChanged()
+        CornerController.appChanged()
     }
 
     override fun onInterrupt() {}

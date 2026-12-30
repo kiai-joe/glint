@@ -19,7 +19,7 @@ class GlowGesture(
     enum class Mode { IDLE, TAP, HOLD, SWIPE, OPENED, OTHER }
 
     /** What a lift did, so the caller can run the matching side effect. */
-    enum class Up { NONE, TAP_OPEN_INSTANT, TAP_OPEN_DELAYED, DOUBLE_TAP_CLEAR, DRAG_END }
+    enum class Up { NONE, TAP_OPEN_INSTANT, TAP_OPEN_DELAYED, DOUBLE_TAP_CLEAR, DRAG_END, HOLD_MENU }
 
     var mode = Mode.IDLE
         private set
@@ -30,6 +30,8 @@ class GlowGesture(
     var along = 0f
         private set
 
+    /** The finger left the spot while holding: a drag, not a request for the menu. */
+    private var dragged = false
     private var x0 = 0f
     private var y0 = 0f
     private var edge = 1
@@ -38,6 +40,7 @@ class GlowGesture(
     fun down(x: Float, y: Float, edge: Int, startAt: Float) {
         x0 = x; y0 = y; this.edge = edge; this.startAt = startAt
         along = 0f
+        dragged = false
         mode = Mode.TAP
     }
 
@@ -59,6 +62,7 @@ class GlowGesture(
         val vertical = edge < 2
         val inward = if (vertical) dx * (if (edge == 0) 1f else -1f) else dy * (if (edge == 2) 1f else -1f)
         along = if (vertical) dy else dx
+        if (mode == Mode.HOLD && hypot(dx, dy) > tapSlopPx) dragged = true
         if (mode == Mode.TAP) {
             val moved = hypot(dx, dy)
             when {
@@ -96,7 +100,7 @@ class GlowGesture(
                     }
                 }
             }
-            Mode.HOLD -> Up.DRAG_END
+            Mode.HOLD -> if (dragged) Up.DRAG_END else Up.HOLD_MENU
             else -> Up.NONE
         }
     }

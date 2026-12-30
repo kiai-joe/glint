@@ -25,8 +25,9 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Draws the corner strips and runs what they do. Corners never show while the phone is locked,
- * while it's turned sideways (if set), or while an app from "Off in these apps" is in front.
+ * Draws the corner strips and runs what they do. Corners never show or run while the phone is
+ * locked: that is a fixed rule with no setting (see [blockedByLock]). They also rest while the
+ * phone is sideways (if set), or while an app from "Off in these apps" is in front.
  */
 @SuppressLint("StaticFieldLeak", "RtlHardcoded") // applicationContext/overlay views; corners are physical left/right edges
 object CornerController {
@@ -49,6 +50,8 @@ object CornerController {
     private var hiddenByRule = false
     private var rebuildPosted = false
     private var callArmedResume = false
+    private var foregroundPkg: String? = null
+    private var profilePkg: String? = null
 
     /** Set by the calibration screen: a swipe from a corner is reported instead of run. */
     var onTest: ((Int) -> Unit)? = null
@@ -63,8 +66,9 @@ object CornerController {
                 LogBuffer.tag("Corners", "screen event ${i.action?.substringAfterLast('.')}")
                 when (i.action) {
                     Intent.ACTION_SCREEN_OFF -> {
-                        endSession(commit = false); removeZones()
+                        endSession(commit = false, instant = true); removeZones(); removePill()
                         main.removeCallbacks(statePoll); main.removeCallbacks(lockWatch); main.removeCallbacks(pauseCheck)
+                        main.removeCallbacks(appCheck)
                     }
                     Intent.ACTION_USER_PRESENT -> {
                         GlowController.checkPause()
@@ -130,7 +134,7 @@ object CornerController {
             !CornerPrefs.on -> "off"
             CornerPrefs.pauseActive(ctx) -> "paused"
             !GlowController.canDraw() -> "draw"
-            CornerPrefs.restLocked && Waker.locked(ctx) -> "locked"
+            Waker.locked(ctx) -> "locked"
             CornerPrefs.restLandscape && landscape() -> "landscape"
             hiddenByApp -> "app"
             else -> ruleReason()
@@ -146,9 +150,10 @@ object CornerController {
             removeZones()
             if (!CornerPrefs.on || CornerPrefs.pauseActive(ctx)) { removeAwake(); setDim(0) }
             if (!Waker.interactive(ctx)) { LogBuffer.tag("Corners", "rebuild: screen off"); return@post }
+            refreshForeground()
             hiddenByRule = ruleReason() != null
             val why = hiddenReason()
-            if (why == null) for (c in Corners.all()) if (c.enabled) addZone(c)
+            if (why == null) for (c in Corners.all()) if (c.enabled) addZone(effective(c))
             // Android says "unlocked" a moment before the lock screen has actually gone, so a
             // rebuild right then still sees it locked. Look again shortly until it really goes.
             main.removeCallbacks(lockWatch)
@@ -158,6 +163,28 @@ object CornerController {
             schedulePauseCheck()
             startPoll()
         }
+    }
+
+    /**
+     * The one rule nothing can switch off: a locked phone has no corners. Checked again wherever a
+     * corner is about to do something, because the phone can lock with the screen still on
+     * (Lockdown in the power menu), before the strips have been taken down.
+     */
+    private fun blockedByLock(): Boolean {
+        if (!Waker.locked(ctx)) return false
+        closeForLock()
+        return true
+    }
+
+    /** Takes everything a corner has on screen away at once, and waits for the unlock. */
+    private fun closeForLock() {
+        if (zones.isEmpty() && session == null && pill == null) return
+        LogBuffer.tag("Corners", "phone locked: corners removed")
+        endSession(commit = false, instant = true)
+        removeZones()
+        removePill()
+        main.removeCallbacks(lockWatch)
+        main.postDelayed(lockWatch, 400)
     }
 
     /** While the lock screen shows with the screen on: brings the corners back as soon as it goes. */
@@ -199,7 +226,9 @@ object CornerController {
     // ---------------------------------------------------------------- resting rules and app poll
 
     private val windowCheck = Runnable {
-        if (!::ctx.isInitialized || !CornerPrefs.on) return@Runnable
+        if (!::ctx.isInitialized) return@Runnable
+        // the lock screen appearing is a window change too
+        if (blockedByLock() || !CornerPrefs.on) return@Runnable
         val hideRule = ruleReason() != null
         if (hideRule != hiddenByRule) {
             hiddenByRule = hideRule
@@ -214,9 +243,51 @@ object CornerController {
         main.postDelayed(windowCheck, 60)
     }
 
+    /** True when the foreground app matters for hiding, profiles or auto-resume. */
+    private fun needsForeground(): Boolean =
+        Quiet.hasAccess(ctx) && (CornerPrefs.offApps.isNotEmpty() || CornerPrefs.profiles.isNotEmpty() ||
+            (CornerPrefs.paused && CornerPrefs.resumeApps.isNotEmpty()))
+
+    /**
+     * Reads the foreground app only when needed and returns true when it changed hiding or
+     * profile state. Accessibility window events call this shortly after an app switch; the poll
+     * remains as a fallback when accessibility is off or misses an event.
+     */
+    private fun refreshForeground(): Boolean {
+        val fg = if (needsForeground()) runCatching { Quiet.foreground(ctx) }.getOrNull() else null
+        val oldHidden = hiddenByApp
+        val oldProfile = profilePkg
+        foregroundPkg = fg
+        hiddenByApp = fg != null && fg in CornerPrefs.offApps
+        profilePkg = CornerPrefs.profileFor(fg)?.pkg
+        return oldHidden != hiddenByApp || oldProfile != profilePkg
+    }
+
+    /** The corner with any matching per-app profile applied for the current foreground app. */
+    private fun effective(c: Corners.Corner): Corners.Corner {
+        val profile = CornerPrefs.profileFor(foregroundPkg) ?: return c
+        val act = profile.acts[c.id] ?: return c
+        return if (act == c.act) c else c.copy(act = act)
+    }
+
+    private fun activeCorner(id: Int): Corners.Corner = effective(Corners.get(id))
+
+    private val appCheck = Runnable {
+        if (!::ctx.isInitialized || !CornerPrefs.on) return@Runnable
+        if (refreshForeground()) rebuild()
+    }
+
+    /** Called from accessibility window events without reading event payloads. */
+    fun appChanged() {
+        if (!::ctx.isInitialized) return
+        main.removeCallbacks(appCheck)
+        main.postDelayed(appCheck, 90)
+    }
+
     private val statePoll = object : Runnable {
         override fun run() {
             if (!::ctx.isInitialized || !CornerPrefs.on || !Waker.interactive(ctx)) return
+            blockedByLock() // carry on after it: a call answered while locked can still end a pause
             var pauseChanged = false
 
             val call = inCall()
@@ -236,17 +307,10 @@ object CornerController {
                 }
             } else callArmedResume = false
 
-            val off = CornerPrefs.offApps
-            var fg: String? = null
-            if (Quiet.hasAccess(ctx) && off.isNotEmpty()) {
-                fg = runCatching { Quiet.foreground(ctx) }.getOrNull()
-            }
-            val hideApp = fg != null && fg in off
+            val appsChanged = refreshForeground()
             val rule = ruleReason()
             val hideRule = rule != null
-            val appsChanged = hideApp != hiddenByApp
             val rulesChanged = hideRule != hiddenByRule
-            hiddenByApp = hideApp
             hiddenByRule = hideRule
 
             when {
@@ -261,7 +325,8 @@ object CornerController {
         main.removeCallbacks(statePoll)
         if (!CornerPrefs.on || !Waker.interactive(ctx)) return
         val paused = CornerPrefs.paused
-        val needApps = CornerPrefs.offApps.isNotEmpty() || (paused && CornerPrefs.resumeApps.isNotEmpty())
+        val needApps = CornerPrefs.offApps.isNotEmpty() || CornerPrefs.profiles.isNotEmpty() ||
+            (paused && CornerPrefs.resumeApps.isNotEmpty())
         val needRules = CornerPrefs.restCalls || CornerPrefs.restKeyboard || CornerPrefs.restFullscreen
         val needPause = paused && (CornerPrefs.resumeCharging || CornerPrefs.resumeAfterCall || CornerPrefs.resumeApps.isNotEmpty())
         if (needApps || needRules || needPause) main.postDelayed(statePoll, 1200)
@@ -279,7 +344,7 @@ object CornerController {
         view.color = Color.argb((CornerPrefs.hintAlpha * 255 / 100), Color.red(col), Color.green(col), Color.blue(col))
         val len = (c.length * sh).roundToInt().coerceAtLeast(ctx.dp(48))
         val lp = WindowManager.LayoutParams(
-            ctx.dp(c.width), len, GlowController.windowType(),
+            ctx.dp(Corners.touchWidth(c, Prefs.wideTouch)), len, GlowController.windowType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
@@ -290,7 +355,22 @@ object CornerController {
         if (Build.VERSION.SDK_INT >= 28)
             lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         lp.title = "Glint corner"
-        view.contentDescription = tr(Corners.name(c.id)) + ": " + tr(c.act.title)
+        val gestures = gesturePhrase(c)
+        val profile = if (CornerPrefs.profileFor(foregroundPkg)?.acts?.containsKey(c.id) == true) " · " + tr("app profile") else ""
+        view.contentDescription = tr(Corners.name(c.id)) + ": " + tr(c.act.title) + profile +
+            (if (gestures.isEmpty()) "" else " · " + gestures)
+        view.onTapAction = {
+            if (c.tap != "none") { Haptics.click(ctx); runGesture(c, c.tap) }
+            else if (c.swipe) openSticky(c)
+        }
+        val spoken = ArrayList<Pair<String, () -> Unit>>()
+        if (c.swipe) spoken.add(tr("Swipe in") to { openSticky(c) })
+        if (c.tap != "none") spoken.add(tr("Tap") + ": " + tr(Corners.gestureTitle(c.tap)) to { Haptics.click(ctx); runGesture(c, c.tap) })
+        if (c.doubleTap != "none") spoken.add(tr("Double-tap") + ": " + tr(Corners.gestureTitle(c.doubleTap)) to { Haptics.click(ctx); runGesture(c, c.doubleTap) })
+        if (c.hold != "none") spoken.add(tr("Hold") + ": " + tr(Corners.gestureTitle(c.hold)) to { Haptics.heavy(ctx); runGesture(c, c.hold) })
+        if (c.swipeUp != "none") spoken.add(tr("Swipe up") + ": " + tr(Corners.gestureTitle(c.swipeUp)) to { Haptics.click(ctx); runGesture(c, c.swipeUp) })
+        if (c.swipeDown != "none") spoken.add(tr("Swipe down") + ": " + tr(Corners.gestureTitle(c.swipeDown)) to { Haptics.click(ctx); runGesture(c, c.swipeDown) })
+        view.customActions = spoken
         view.setOnTouchListener(Toucher(c.id))
         if (Build.VERSION.SDK_INT >= 29) view.addOnLayoutChangeListener { v, l, t, r, b, _, _, _, _ ->
             v.systemGestureExclusionRects = listOf(Rect(0, 0, r - l, b - t))
@@ -303,6 +383,16 @@ object CornerController {
     private fun removeZones() {
         for (z in zones.values) runCatching { z.wm.removeView(z.view) }
         zones.clear()
+    }
+
+    private fun gesturePhrase(c: Corners.Corner): String {
+        val parts = ArrayList<String>()
+        if (c.tap != "none") parts.add(tr("Tap") + ": " + tr(Corners.gestureTitle(c.tap)))
+        if (c.hold != "none") parts.add(tr("Hold") + ": " + tr(Corners.gestureTitle(c.hold)))
+        if (c.doubleTap != "none") parts.add(tr("Double-tap") + ": " + tr(Corners.gestureTitle(c.doubleTap)))
+        if (c.swipeUp != "none") parts.add(tr("Up") + ": " + tr(Corners.gestureTitle(c.swipeUp)))
+        if (c.swipeDown != "none") parts.add(tr("Down") + ": " + tr(Corners.gestureTitle(c.swipeDown)))
+        return parts.joinToString(" · ")
     }
 
     // ---------------------------------------------------------------- touch: tap, hold, swipe
@@ -319,7 +409,7 @@ object CornerController {
 
         private val hold = Runnable {
             if (state != 0) return@Runnable
-            val c = Corners.get(id)
+            val c = activeCorner(id)
             if (c.hold == "none") return@Runnable
             cancelPendingTap()
             state = 2
@@ -328,10 +418,11 @@ object CornerController {
         }
 
         override fun onTouch(v: View, e: MotionEvent): Boolean {
-            val c = Corners.get(id)
+            val c = activeCorner(id)
             val slop = v.context.dp(12)
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    if (blockedByLock()) { state = 3; return true }
                     x0 = e.rawX; y0 = e.rawY; t0 = SystemClock.uptimeMillis(); state = 0
                     if (c.hold != "none") main.postDelayed(hold, 450)
                 }
@@ -392,7 +483,7 @@ object CornerController {
             }
             val r = Runnable {
                 pendingTap = null
-                val cur = Corners.get(id)
+                val cur = activeCorner(id)
                 if (cur.tap != "none") {
                     Haptics.click(ctx)
                     runGesture(cur, cur.tap)
@@ -404,6 +495,7 @@ object CornerController {
     }
 
     private fun runGesture(c: Corners.Corner, g: String) {
+        if (blockedByLock()) return
         val msg = when {
             g == "ruler" -> { openSticky(c); null }
             g.startsWith("act:") -> {
@@ -441,7 +533,24 @@ object CornerController {
         private var lastApply = 0L
         private var pending = false
 
-        init { ruler.pos = start.toFloat(); ruler.detail = CornerActions.detail(c.act, start) }
+        init {
+            ruler.pos = start.toFloat(); ruler.detail = CornerActions.detail(c.act, start)
+            ruler.onA11yChange = { nv ->
+                val v = nv.coerceIn(scale.min, scale.max)
+                if (v != value) {
+                    value = v
+                    ruler.pos = v.toFloat()
+                    ruler.detail = CornerActions.detail(corner.act, v)
+                    ruler.note = CornerActions.live(corner.act, v)
+                    Haptics.tick(ruler.context)
+                }
+                if (sticky) {
+                    val msg = CornerActions.commit(ruler.context, corner.act, value) ?: ruler.note
+                        ?: CornerActions.confirmation(corner.act, value)
+                    if (msg != null) showPill(corner.id, msg)
+                }
+            }
+        }
 
         override fun move(x: Float, y: Float) {
             val step = ruler.context.dpf(scale.stepDp)
@@ -463,8 +572,8 @@ object CornerController {
             ruler.pos = value.toFloat()
             if (pending) CornerActions.live(corner.act, value)
             val msg = CornerActions.commit(ruler.context, corner.act, value)
-            if (msg != null) showPill(corner.id, msg)
-            else ruler.note?.let { showPill(corner.id, it) }
+            val out = msg ?: ruler.note ?: CornerActions.confirmation(corner.act, value)
+            if (out != null) showPill(corner.id, out)
         }
     }
 
@@ -481,6 +590,16 @@ object CornerController {
                 last = i
                 Haptics.tick(picker.context)
             }
+        }
+
+        fun a11yStep(delta: Int) {
+            val n = picker.items.size.coerceAtLeast(1)
+            picker.pos = (((picker.index() + delta) % n + n) % n).toFloat()
+            last = picker.index()
+            Haptics.tick(picker.context)
+            picker.invalidate()
+            val it = picker.items[last]
+            if (!it.cancel) picker.announceForAccessibility(it.label)
         }
 
         override fun finish(commit: Boolean) {
@@ -516,6 +635,7 @@ object CornerController {
         s.view.setOnTouchListener { _, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    if (blockedByLock()) return@setOnTouchListener true
                     main.removeCallbacks(stickyTimeout)
                     moved = false; dx0 = e.rawX; dy0 = e.rawY
                     s.rebase(e.rawX, e.rawY)
@@ -534,16 +654,21 @@ object CornerController {
 
     private fun openSession(c: Corners.Corner, x: Float, y: Float, sticky: Boolean = false) {
         endSession(commit = false)
+        if (blockedByLock()) return
         removePill()
         val wm = GlowController.windowManager()
         val (w, h) = ScreenSize.current(ctx)
         val frame = CornerFrame(c.id, w, h)
         val s: Session = if (c.act.picker) {
             val items = pickItems(c)
-            PickSession(c, PickerView(ctx, frame, items, tr(if (sticky) "Drag to pick" else "Slide to pick")), wm, x, y)
+            val pick = PickSession(c, PickerView(ctx, frame, items, tr(if (sticky) "Drag to pick" else "Slide to pick")), wm, x, y)
+            pick.picker.onA11yStep = { d -> pick.a11yStep(d) }
+            pick.picker.onA11yChoose = { endSession(commit = true) }
+            pick
         } else {
             if (c.act == Corners.Act.BRIGHTNESS) ensureDim()
-            RulerSession(c, RulerView(ctx, frame, CornerActions.scale(c.act)), wm, x, y, CornerActions.scale(c.act))
+            val sc = CornerActions.scale(c.act)
+            RulerSession(c, RulerView(ctx, frame, sc), wm, x, y, sc)
         }
         val lp = overlayLp(touchable = sticky)
         // an overlay that touches pass through must stay a little see-through on Android 12+
@@ -557,13 +682,18 @@ object CornerController {
         session = s
     }
 
-    private fun endSession(commit: Boolean) {
+    /** [instant] skips the fade, so a picker's apps or contacts never linger over the lock screen. */
+    private fun endSession(commit: Boolean, instant: Boolean = false) {
         main.removeCallbacks(stickyTimeout)
         val s = session ?: return
         session = null
-        runCatching { s.finish(commit) }
+        // locked since it opened: put things back instead of applying them
+        val locked = Waker.locked(ctx)
+        runCatching { s.finish(commit && !locked) }
         val v = s.view
-        v.animate().alpha(0f).setDuration(140).withEndAction { runCatching { s.wm.removeView(v) } }.start()
+        // removeView, not removeViewImmediate: this can run while Android is still handling a touch on it
+        if (instant || locked) runCatching { v.animate().cancel(); v.visibility = View.INVISIBLE; s.wm.removeView(v) }
+        else v.animate().alpha(0f).setDuration(140).withEndAction { runCatching { s.wm.removeView(v) } }.start()
         if (CornerActions.dimLevel == 0) removeDim()
     }
 
@@ -577,17 +707,23 @@ object CornerController {
         when (c.act) {
             Corners.Act.APPS -> for (pkg in c.apps) {
                 if (!Apps.installed(pkg)) continue
-                out.add(PickItem(Apps.label(pkg), icon = Apps.icon(pkg), sub = tr("Lift to open")) { CornerActions.openApp(ctx, pkg) })
+                val label = Apps.label(pkg)
+                out.add(PickItem(label, icon = Apps.icon(pkg), sub = tr("Lift to open")) {
+                    if (CornerActions.openApp(ctx, pkg)) showPill(c.id, trf("Opening %s", label))
+                    else showPill(c.id, trf("Could not open %s", label))
+                })
             }
             Corners.Act.TOOLS -> for (id in c.tools) {
                 val t = Corners.Tool.of(id) ?: continue
                 out.add(PickItem(tr(t.title), toolIcon = cornerIcon(t.icon), sub = tr("Lift to use")) {
-                    CornerActions.runTool(ctx, t)?.let { showPill(c.id, it) }
+                    val msg = CornerActions.runTool(ctx, t) ?: tr("Done")
+                    showPill(c.id, msg)
                 })
             }
             Corners.Act.SPEED -> for (p in c.contacts) {
                 out.add(PickItem(p.name, initials = initialsOf(p.name), sub = p.number) {
-                    if (!CornerActions.dial(ctx, p.number)) showPill(c.id, tr("No phone app could open"))
+                    if (CornerActions.dial(ctx, p.number)) showPill(c.id, trf("Opening phone · %s", p.name))
+                    else showPill(c.id, tr("No phone app could open"))
                 })
             }
             Corners.Act.GLOWS -> for (id in GlowController.activeIds()) {
@@ -602,7 +738,34 @@ object CornerController {
                 }
                 val sub = listOfNotNull(line, tr("Lift to read")).joinToString("\n")
                 out.add(PickItem(if (n > 0) trf("%s · %d new", g.label, n) else g.label, icon = Apps.icon(pkg),
-                    ring = g.color, badge = n, sub = sub) { GlowController.openPeek(id) })
+                    ring = g.color, badge = n, sub = sub) {
+                    showPill(c.id, trf("Opening %s", g.label))
+                    GlowController.openPeek(id)
+                })
+            }
+            Corners.Act.PROFILE -> {
+                for (pair in CornerPrefs.appPairs) {
+                    if (!Apps.installed(pair.first) || !Apps.installed(pair.second)) continue
+                    val label = Apps.label(pair.first) + " + " + Apps.label(pair.second)
+                    out.add(PickItem(label, icon = Apps.icon(pair.first), sub = tr("Saved app pair")) {
+                        showPill(c.id, CornerActions.openPair(ctx, pair))
+                    })
+                }
+                if (Quiet.hasAccess(ctx)) {
+                    for (pkg in CornerActions.recentApps(ctx, 5)) {
+                        val label = Apps.label(pkg)
+                        out.add(PickItem(label, icon = Apps.icon(pkg), sub = tr("Recent app")) {
+                            if (CornerActions.openApp(ctx, pkg)) showPill(c.id, trf("Opening %s", label))
+                            else showPill(c.id, trf("Could not open %s", label))
+                        })
+                    }
+                } else {
+                    out.add(PickItem(tr("Allow usage access"), toolIcon = cornerIcon("lock"),
+                        sub = tr("Recent apps stay hidden without it")) {
+                        showPill(c.id, tr("Allow usage access in Glint"))
+                        runCatching { ctx.startActivity(Quiet.settingsIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    })
+                }
             }
             else -> {}
         }
@@ -611,6 +774,7 @@ object CornerController {
                 Corners.Act.APPS -> tr("No apps on this corner yet")
                 Corners.Act.TOOLS -> tr("No tools on this corner yet")
                 Corners.Act.SPEED -> tr("No contacts on this corner yet")
+                Corners.Act.PROFILE -> tr("No recent apps or saved pairs yet")
                 else -> tr("Nothing is glowing")
             }
             out[0] = PickItem(tr("Cancel"), cancel = true)
@@ -685,6 +849,8 @@ object CornerController {
         if (!::ctx.isInitialized) return
         main.post {
             removePill()
+            // a pill can hold a copied code: never on a locked or dark screen
+            if (Waker.locked(ctx) || !Waker.interactive(ctx, fresh = true)) return@post
             val wm = GlowController.windowManager()
             val lines = msg.split('\n')
             val tv = TextView(ctx).apply {
@@ -715,6 +881,7 @@ object CornerController {
             if (runCatching { wm.addView(tv, lp) }.isFailure) return@post
             pill = tv; pillWm = wm
             tv.alpha = 0f; tv.animate().alpha(1f).setDuration(140).start()
+            if (Prefs.announce) tv.announceForAccessibility(msg.replace('\n', ' '))
             main.postDelayed(pillGone, 2600)
         }
     }

@@ -41,6 +41,11 @@ class EditActivity : Page() {
     private val tabItems = ArrayList<TextView>()
     private lateinit var animRow: LinearLayout
     private var shownAnim = ""
+    private lateinit var peopleCard: Card
+    private lateinit var more: MoreColours
+    private lateinit var speed: Triple<View, Slider, TextView>
+    private lateinit var power: Triple<View, Slider, TextView>
+    private var snoozeState: (() -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -57,6 +62,9 @@ class EditActivity : Page() {
         if (g.pkgs != shownPkgs || g.label != shownLabel) { recreate(); return }
         // picked from the full animation list
         if (g.animation != shownAnim) { fillAnims(); paintCards() }
+        fillPeople()
+        snoozeState?.invoke()
+        phone.invalidate()
         // contact access may have been switched off in Settings meanwhile
         starredSub?.text = starredText()
     }
@@ -160,7 +168,22 @@ class EditActivity : Page() {
             line.addView(cell, lin(0, WRAP, 1f))
         }
         look.addView(sw)
+        more = MoreColours(this, g.pkgs.firstOrNull(), { g.color }) { c ->
+            g.color = c; commit(); paintSwatches(); minis.forEach { it.color = c }
+        }
+        look.addView(more.view, lin(top = dp(10)))
         paintSwatches()
+
+        // people with a colour of their own
+        look.addView(ui.section("People"))
+        look.addView(ui.dim("Give someone their own colour, so you know it's them before you look.", 13.5f),
+            lin(bottom = dp(12), start = dp(4), end = dp(4)))
+        peopleCard = ui.card()
+        look.addView(peopleCard)
+        look.addView(ui.button("Add a person", primary = false, iconRes = R.drawable.lc_plus) {
+            startActivity(PersonActivity.intent(this, g.id))
+        }, lin(top = dp(12)))
+        fillPeople()
 
         // animation
         look.addView(ui.section("Animation"))
@@ -169,7 +192,19 @@ class EditActivity : Page() {
         fillAnims()
         animDesc = ui.dim("", 13.5f)
         look.addView(animDesc, lin(top = dp(10), start = dp(4)))
+        // each animation keeps its own speed and intensity, so switching between them loses nothing
+        val now = g.tune(g.animation)
+        speed = slider("Speed", Tune.SPEED.first, Tune.SPEED.last, now.speed, "%") { v -> tune { it.copy(speed = v) } }
+        power = slider("Intensity", Tune.POWER.first, Tune.POWER.last, now.power, "%") { v -> tune { it.copy(power = v) } }
+        look.addView(ui.card().add(speed.first).add(power.first), lin(top = dp(12)))
         paintCards()
+
+        // when it may light
+        behave.addView(ui.section("When it glows"))
+        behave.addView(hoursCard(g) { commit(); GlowController.moment() })
+        val (snoozeItem, snoozeRefresh) = snoozeRow(g)
+        snoozeState = snoozeRefresh
+        behave.addView(ui.card().add(snoozeItem), lin(top = dp(12)))
 
         // priority
         behave.addView(ui.section("Priority"))
@@ -244,6 +279,18 @@ class EditActivity : Page() {
         showPage(savedTab.coerceIn(0, 2))
     }
 
+    private fun tune(change: (Tune) -> Tune) {
+        val t = change(g.tune(g.animation))
+        if (t == Tune.NORMAL) g.tuning.remove(g.animation) else g.tuning[g.animation] = t
+    }
+
+    private fun paintTuning() {
+        if (!::power.isInitialized) return
+        val t = g.tune(g.animation)
+        speed.second.showValue(t.speed); speed.third.text = trf("%d%%", t.speed)
+        power.second.showValue(t.power); power.third.text = trf("%d%%", t.power)
+    }
+
     /** Look · Behaviour · Filters, pinned under the phone. */
     private fun tabBar(): View {
         val bar = ui.hbox().apply {
@@ -274,6 +321,14 @@ class EditActivity : Page() {
             t.isSelected = on
             t.contentDescription = trf("%1\$s, tab %2\$d of %3\$d", t.text, k + 1, tabItems.size) + if (on) ", " + tr("selected") else ""
         }
+    }
+
+    private fun fillPeople() {
+        peopleCard.clearRows()
+        peopleCard.visibility = if (g.people.isEmpty()) View.GONE else View.VISIBLE
+        for (p in g.people) peopleCard.add(ui.item(null, ui.user(p.name), ui.user(p.summary()), ui.chevron(), leading = ui.personDot(p)) {
+            startActivity(PersonActivity.intent(this, g.id, p.name))
+        })
     }
 
     /** The chosen animation first, then five more, then a tile that opens all of them. */
@@ -334,20 +389,11 @@ class EditActivity : Page() {
     }
 
     private fun paintSwatches() {
+        if (::more.isInitialized) more.refresh()
         swatches.forEachIndexed { i, v ->
             val col = GlowPalette.swatches[i]
             val sel = col == g.color
-            v.background = android.graphics.drawable.LayerDrawable(arrayOf(
-                GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(0); if (sel) setStroke(dp(2), C.TEXT)
-                },
-                GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(col) }
-            )).apply {
-                val inset = if (sel) dp(5) else dp(3)
-                setLayerGravity(0, android.view.Gravity.CENTER); setLayerSize(0, dp(36), dp(36))
-                setLayerGravity(1, android.view.Gravity.CENTER); setLayerSize(1, dp(36) - 2 * inset, dp(36) - 2 * inset)
-            }
+            v.background = swatch(col, sel)
         }
     }
 
@@ -362,6 +408,7 @@ class EditActivity : Page() {
             }
         }
         animDesc.text = tr(Anims.DESC[g.animation] ?: "")
+        paintTuning()
         for ((a, card) in animCards) card.isSelected = a == g.animation
     }
 

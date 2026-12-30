@@ -49,6 +49,11 @@ class GlintDialogBuilder(private val c: Context) {
     private var choices: Array<out CharSequence>? = null
     private var checked = -1
     private var onChoice: ((DialogInterface, Int) -> Unit)? = null
+    /** A plain list (setItems): no tick marks, closes on tap. */
+    private var plainItems = false
+    /** Tick-box list (setMultiChoiceItems): stays open, each row toggles. */
+    private var multi: BooleanArray? = null
+    private var onMulti: ((DialogInterface, Int, Boolean) -> Unit)? = null
     private var positive: Pair<String, ((DialogInterface, Int) -> Unit)?>? = null
     private var negative: Pair<String, ((DialogInterface, Int) -> Unit)?>? = null
     private var onCancel: DialogInterface.OnCancelListener? = null
@@ -77,6 +82,30 @@ class GlintDialogBuilder(private val c: Context) {
         choices = items
         checked = checkedItem
         onChoice = listener
+        return this
+    }
+
+    /** A list that closes and reports the row tapped, with no tick marks. */
+    fun setItems(items: Array<out CharSequence>, listener: ((DialogInterface, Int) -> Unit)?): GlintDialogBuilder {
+        choices = items
+        checked = -1
+        plainItems = true
+        multi = null
+        onChoice = listener
+        return this
+    }
+
+    /** A list of tick boxes that stays open; [checkedItems] is updated as rows are toggled. */
+    fun setMultiChoiceItems(
+        items: Array<out CharSequence>,
+        checkedItems: BooleanArray?,
+        listener: ((DialogInterface, Int, Boolean) -> Unit)?
+    ): GlintDialogBuilder {
+        choices = items
+        checked = -1
+        plainItems = false
+        multi = checkedItems ?: BooleanArray(items.size)
+        onMulti = listener
         return this
     }
 
@@ -205,7 +234,8 @@ class GlintDialogBuilder(private val c: Context) {
                 LinearLayout.LayoutParams(MATCH, maxOf(1, c.dp(0.8f))).apply {
                     marginStart = c.dp(16); marginEnd = c.dp(16)
                 })
-            val selected = index == checked
+            val ticks = multi
+            val selected = if (ticks != null) ticks.getOrElse(index) { false } else index == checked
             val row = LinearLayout(c).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -220,13 +250,35 @@ class GlintDialogBuilder(private val c: Context) {
                     if (selected) append(", ").append(tr("Selected"))
                 }
             }
-            row.addView(ui.text(item, 15.5f, if (selected) C.TEXT else C.DIM, if (selected) F.semibold else F.body).apply {
-                isFocusable = false
-            }, lin(0, WRAP, 1f, end = c.dp(12)))
-            row.addView(ui.check(selected))
-            row.setOnClickListener {
-                dialog.dismiss()
-                onChoice?.invoke(dialog, index)
+            val label = ui.text(item, 15.5f, if (selected || plainItems) C.TEXT else C.DIM,
+                if (selected) F.semibold else F.body).apply { isFocusable = false }
+            row.addView(label, lin(0, WRAP, 1f, end = c.dp(12)))
+            if (ticks != null) {
+                // tick boxes: toggle in place, the dialog stays open
+                var mark = ui.check(selected)
+                row.addView(mark)
+                row.setOnClickListener {
+                    val now = !ticks[index]
+                    ticks[index] = now
+                    val at = row.indexOfChild(mark)
+                    row.removeView(mark)
+                    mark = ui.check(now)
+                    row.addView(mark, at)
+                    label.setTextColor(if (now) C.TEXT else C.DIM)
+                    label.typeface = if (now) F.semibold else F.body
+                    row.contentDescription = SpannableStringBuilder().append(item)
+                        .append(", ").append(tr(if (now) "Selected" else "not selected"))
+                    Haptics.tick(c)
+                    onMulti?.invoke(dialog, index, now)
+                }
+                row.contentDescription = SpannableStringBuilder().append(item)
+                    .append(", ").append(tr(if (selected) "Selected" else "not selected"))
+            } else {
+                if (!plainItems) row.addView(ui.check(selected))
+                row.setOnClickListener {
+                    dialog.dismiss()
+                    onChoice?.invoke(dialog, index)
+                }
             }
             box.addView(row, LinearLayout.LayoutParams(MATCH, WRAP))
         }

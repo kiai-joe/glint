@@ -33,7 +33,12 @@ class GlowView(c: Context, val id: String) : View(c) {
     var pad = 0f
     /** The screen edge this strip is on right now (can differ from the glow's own edge when rotated). */
     var edge = -1
-    private val slot = GlowPainter.Slot()
+    /** Where this strip's window sits, and where its glow starts, in screen pixels. */
+    var ox = 0f
+    var oy = 0f
+    var from = 0f
+    var bend: Bend? = null
+    private val mem = GlowStrip.Memory()
 
     private var pressed = false
     private var hasPress = false
@@ -69,15 +74,25 @@ class GlowView(c: Context, val id: String) : View(c) {
         val saver = GlowController.lowPower
         val now = SystemClock.elapsedRealtime()
         val age = if (saver) 99f else (now - arrivalAt) / 1000f
-        var boost = if (saver) 0.85f else 0.55f + 0.45f * exp(-age / 2.2f)
+        val calm = GlowController.calmLevel(id)
+        val boost = if (saver) 0.85f else 0.55f + 0.45f * exp(-age / 2.2f)
         // night dimming: while quiet hours hold the screen, the glow draws at half strength
-        if (Prefs.nightDim && GlowController.quietNowCached()) boost *= 0.55f
-        val edgeLine = when (e) { 0 -> 0f; 1 -> width.toFloat(); 2 -> 0f; else -> height.toFloat() }
-        GlowPainter.draw(
-            cv, e, edgeLine, pad, stripLen,
-            context.dpf(g.thickness.toFloat()), context.dpf(g.bloom.toFloat()),
-            g.color, if (saver) "Steady" else g.animation, now / 1000f, boost, age = age, slot = slot,
-            pulse = pulseLevel(now, animate = !saver)
+        val night = if (Prefs.nightDim && GlowController.quietNowCached()) 0.55f else 1f
+        val room = Ambient.level
+        // a dark room at night is dimmed once, not twice
+        val dim = if (room < 1f) minOf(night, room) else night * room
+        val b = bend
+        val edgeLine = if (b != null) when (e) { 0, 2 -> 0f; 1 -> b.w; else -> b.h }
+            else when (e) { 0 -> 0f; 1 -> width.toFloat(); 2 -> 0f; else -> height.toFloat() }
+        cv.save()
+        if (b != null) cv.translate(-ox, -oy)
+        GlowStrip.draw(
+            cv, e, edgeLine, if (b != null) from else pad, stripLen,
+            context.dpf(g.thickness.toFloat()), context.dpf(g.bloom.toFloat()), resources.displayMetrics.density,
+            GlowController.marks(id), Anims.clock(now), mem, boost, age, calm, still = saver, dim = dim,
+            // a settled glow has no frames to fade the press with, so it just lights while held
+            pulse = pulseLevel(now, animate = !saver && calm < 1f), bend = b
         )
+        cv.restore()
     }
 }

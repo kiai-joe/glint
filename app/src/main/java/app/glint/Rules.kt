@@ -121,6 +121,37 @@ object Rules {
     fun titleSender(title: String): String? =
         TITLE_SENDER.find(title)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }
 
+    private val MISSED_CALL = Regex(
+        """^(?:\d+\s+|a\s+)?(?:""" +
+            """(?:new\s+)?missed\s+(?:(?:voice|video|audio|group|whatsapp)\s+)*calls?(?:\s+(?:from|\().*)?|""" +
+            """simu\s+(?:\d+\s+)?(?:ambayo\s+haikujibiwa|ambazo\s+hazikujibiwa|ambayo\s+hukujibu|ambazo\s+hukujibu|uliyokosa|ulizokosa|iliyokosa|zilizokosa).*|""" +
+            """appels?\s+(?:(?:vocal|vocaux|vidéo)\s+)?manqués?.*|llamadas?\s+perdidas?.*|chamadas?\s+perdidas?.*|""" +
+            """verpasste[r]?\s+(?:\w+)?anrufe?.*)$""", RegexOption.IGNORE_CASE)
+
+    /**
+     * True for a missed call: the app says so ([category], or a channel named for it), or the title
+     * or text is nothing but "Missed voice call". A chat message that only mentions one never counts,
+     * so pass [chat] when the notification carries a conversation.
+     */
+    fun isMissedCall(category: String?, channel: String?, title: String, text: String, chat: Boolean): Boolean {
+        if (category == "missed_call") return true
+        if (chat) return false
+        val ch = channel?.lowercase().orEmpty()
+        if ("missed" in ch && "call" in ch) return true
+        return MISSED_CALL.matches(title.trim()) || MISSED_CALL.matches(text.trim())
+    }
+
+    /**
+     * True while a call is coming in, not once it is answered or when it is going out. Newer phones
+     * say so in [callType] (1 is incoming); on older ones a ringing call is the one that asks for the
+     * whole screen, or arrives while the phone is in its ringing mode.
+     */
+    fun isRinging(category: String?, callType: Int, wantsFullScreen: Boolean, ringMode: Boolean): Boolean = when {
+        callType == 1 -> true
+        callType > 1 || category != "call" -> false
+        else -> wantsFullScreen || ringMode
+    }
+
     /** Shortens [s] to at most [max] characters, ending with "…" when cut. */
     fun shorten(s: String, max: Int): String =
         if (s.length <= max) s else s.take(max - 1).trimEnd() + "…"

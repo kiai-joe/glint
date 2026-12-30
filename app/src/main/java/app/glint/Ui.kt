@@ -558,6 +558,10 @@ class Slider(c: Context, val min: Int, val max: Int, initial: Int) : View(c) {
     var onRelease: ((Int) -> Unit)? = null
     /** Spoken label for screen readers, e.g. "Brightness". */
     var desc: String? = null
+    /** A coloured track (from its start to its end in pixels) in place of the plain one. */
+    var track: ((Float, Float) -> Shader)? = null
+    /** The thumb's colour when the track is coloured. */
+    var knob = Color.WHITE
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val pad get() = context.dpf(18f)
 
@@ -580,6 +584,15 @@ class Slider(c: Context, val min: Int, val max: Int, initial: Int) : View(c) {
         val x0 = pad; val x1 = width - pad
         val f = (value - min).toFloat() / (max - min).coerceAtLeast(1)
         val x = x0 + (x1 - x0) * f
+        val t = track
+        if (t != null) {
+            p.strokeWidth = context.dpf(12f); p.strokeCap = Paint.Cap.ROUND
+            p.color = Color.WHITE
+            p.shader = t(x0, x1); cv.drawLine(x0, y, x1, y, p); p.shader = null
+            p.color = C.TEXT; cv.drawCircle(x, y, context.dpf(13f), p)
+            p.color = knob; cv.drawCircle(x, y, context.dpf(10f), p)
+            return
+        }
         p.strokeWidth = context.dpf(3f); p.strokeCap = Paint.Cap.ROUND
         p.color = C.TRACK_OFF; cv.drawLine(x0, y, x1, y, p)
         p.color = C.TEXT; cv.drawLine(x0, y, x, y, p)
@@ -668,7 +681,7 @@ class PhoneView(c: Context, var interactive: Boolean = false) : View(c) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rf = RectF()
     private val clip = Path()
-    private val slots = HashMap<String, GlowPainter.Slot>()
+    private val memory = HashMap<String, GlowStrip.Memory>()
     private var grabEdge = -1
     private var bodyShader: Shader? = null
     private var scale = 1f
@@ -700,23 +713,29 @@ class PhoneView(c: Context, var interactive: Boolean = false) : View(c) {
             cv.drawText(dateText, width / 2f, height * 0.3f + width * 0.12f, clockP)
         }
 
-        val t = SystemClock.elapsedRealtime() / 1000f
+        val t = Anims.clock(SystemClock.elapsedRealtime())
         clip.reset(); clip.addRoundRect(rf, radius, radius, Path.Direction.CW)
         cv.save(); cv.clipPath(clip)
+        // measured from the drawn screen, whose own corners the glows then follow
+        cv.translate(rf.left, rf.top)
+        val bend = if (Prefs.curveOn && Curve.supported) Bend(radius, rf.width(), rf.height()) else null
         for (g in glows) {
             if (!g.enabled) continue
             if (onlyActive != null && g.id !in onlyActive!!) continue
             val vertical = g.edge < 2
             val primary = if (vertical) rf.height() else rf.width()
             val len = g.length * primary
-            val start = (if (vertical) rf.top else rf.left) + g.position * (primary - len)
-            val edgeLine = when (g.edge) { 0 -> rf.left; 1 -> rf.right; 2 -> rf.top; else -> rf.bottom }
-            val slot = slots.getOrPut(g.id) { GlowPainter.Slot() }
-            GlowPainter.draw(
+            val start = g.position * (primary - len)
+            val edgeLine = when (g.edge) { 0, 2 -> 0f; 1 -> rf.width(); else -> rf.height() }
+            val mem = memory.getOrPut(g.id) { GlowStrip.Memory() }
+            GlowStrip.draw(
                 cv, g.edge, edgeLine, start, len,
                 maxOf(context.dpf(2f), context.dpf(g.thickness.toFloat()) * scale * 1.6f),
                 maxOf(context.dpf(4f), context.dpf(g.bloom.toFloat()) * scale * 1.6f),
-                g.color, g.animation, t, 1f, 14, slot = slot
+                resources.displayMetrics.density,
+                // while editing, everyone with a colour of their own shows beside the glow's
+                if (interactive) Marks.preview(g) else listOf(Marks.own(g)), t, mem,
+                least = 5f, space = 1f, bend = bend
             )
         }
         cv.restore()
@@ -772,7 +791,7 @@ class MiniAnimView(c: Context, val anim: String, var color: Int) : View(c) {
     private val slot = GlowPainter.Slot()
 
     override fun onDraw(cv: Canvas) {
-        val t = SystemClock.elapsedRealtime() / 1000f
+        val t = Anims.clock(SystemClock.elapsedRealtime())
         GlowPainter.draw(cv, 2, 0f, width * 0.1f, width * 0.8f, context.dpf(3f), context.dpf(9f), color, anim, t, 1f, 12, slot = slot)
         // about 30 frames a second, like the real glows, instead of every screen refresh
         if (onScreen) postInvalidateDelayed(33L)

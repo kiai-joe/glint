@@ -43,10 +43,14 @@ object NotifBuffer {
         /** Other one-tap actions the app offers, such as Archive, Delete, Mute or Call back. */
         val quickActions: List<Notification.Action> = emptyList(),
         /** Who sent the newest message, when known (a group's single message shows it beside the text). */
-        val sender: String? = null
+        val sender: String? = null,
+        /** A call nobody answered, not a message. */
+        val missedCall: Boolean = false,
+        /** How far along a download, delivery or timer is; null for messages. */
+        val fill: Fill? = null
     ) {
         /** Messages waiting in this row; an inbox-style row without a thread counts as one. */
-        val unread: Int get() = maxOf(1, thread.size + earlier)
+        val unread: Int get() = if (fill != null) 0 else maxOf(1, thread.size + earlier)
     }
 
     /** Words that usually accompany a one-time code: see [Rules] (shared with per-glow filters). */
@@ -84,8 +88,39 @@ object NotifBuffer {
 
     private val buf = LinkedHashMap<String, MutableList<Row>>()
 
+    /** Goes up whenever what's waiting changes, so glows know when to work out their pieces again. */
+    @Volatile var version = 0
+        private set
+
+    /** Who wrote lately, per app, newest first: offered when giving someone a colour. Never saved. */
+    private val names = HashMap<String, MutableList<String>>()
+    private const val NAMES_MAX = 8
+
+    private fun noteNames(row: Row) {
+        if (row.missedCall || row.fill != null || row.key.startsWith("glint-test-")) return
+        val list = names.getOrPut(row.pkg) { mutableListOf() }
+        val found = listOf(row.title) + row.thread.mapNotNull { it.sender } + listOfNotNull(row.sender)
+        for (n in found) {
+            val name = n.trim()
+            if (name.isEmpty() || name.length > Person.NAME_MAX || People.same(name, Apps.label(row.pkg))) continue
+            list.removeAll { People.same(it, name) }
+            list.add(0, name)
+        }
+        while (list.size > NAMES_MAX) list.removeAt(list.size - 1)
+    }
+
+    /** People and chats that wrote through [pkgs] since Glint started, newest first. */
+    @Synchronized
+    fun recentNames(pkgs: Collection<String>): List<String> {
+        val out = ArrayList<String>()
+        for (p in pkgs) for (n in names[p].orEmpty()) if (out.none { People.same(it, n) }) out.add(n)
+        return out.take(NAMES_MAX)
+    }
+
     @Synchronized
     fun push(row: Row) {
+        version++
+        noteNames(row)
         val list = buf.getOrPut(row.glowId) { mutableListOf() }
         // the same notification may have sat under another glow before (the app moved to a group)
         for ((id, l) in buf) if (id != row.glowId) l.removeAll { it.key == row.key }
@@ -96,6 +131,11 @@ object NotifBuffer {
 
     private const val ROWS_MAX = 20
 
+    /** Downloads and timers the user cleared: their next update mustn't bring them straight back. */
+    private val waved = HashSet<String>()
+    @Synchronized fun wavedAway(key: String) = key in waved
+    private fun wave(rows: Collection<Row>) { for (r in rows) if (r.fill != null) waved.add(r.key) }
+
     /**
      * After apps moved between glows (a new group, an app given its own glow, a removed glow):
      * each row goes to the glow its app belongs to now, or away if it has none.
@@ -103,6 +143,7 @@ object NotifBuffer {
      */
     @Synchronized
     fun rehome(owner: (String) -> String?): Set<String> {
+        version++
         val touched = HashSet<String>()
         val moved = ArrayList<Row>()
         for ((id, list) in buf) {
@@ -169,6 +210,8 @@ object NotifBuffer {
      */
     @Synchronized
     fun retainKeys(keys: Set<String>): Set<String> {
+        version++
+        waved.retainAll(keys)
         val touched = HashSet<String>()
         for ((id, list) in buf) {
             val gone = list.filter { !it.key.startsWith("glint-test-") && it.key !in keys }
@@ -182,6 +225,8 @@ object NotifBuffer {
     /** Removes a row by notification key. Returns the glow it belonged to, if any. */
     @Synchronized
     fun dropKey(key: String): String? {
+        version++
+        waved.remove(key)
         images.remove(key)
         for ((id, list) in buf) if (list.removeAll { it.key == key }) return id
         return null
@@ -189,17 +234,23 @@ object NotifBuffer {
 
     @Synchronized
     fun drop(row: Row, keepImage: Boolean = false) {
+        version++
+        wave(listOf(row))
         if (!keepImage) images.remove(row.key)
         buf[row.glowId]?.removeAll { it.key == row.key }
     }
 
     @Synchronized
     fun clear(glowId: String, keepImages: Boolean = false) {
+        version++
+        wave(buf[glowId].orEmpty())
         buf.remove(glowId)?.forEach { if (!keepImages) images.remove(it.key) }
     }
 
     @Synchronized
     fun restore(rows: List<Row>) {
+        version++
+        rows.forEach { waved.remove(it.key) }
         val occupied = buf.values.flatMap { it }.mapTo(HashSet()) { it.key }
         for (r in rows) {
             if (!occupied.add(r.key)) continue

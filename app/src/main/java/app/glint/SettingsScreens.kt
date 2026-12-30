@@ -124,6 +124,8 @@ class SettingsTab(private val a: Page) {
         view.addView(ui.section("How glows behave"))
         val g = ui.card()
         row(g, "opening", R.drawable.lc_chevrons_right, "Opening & reading") { page("opening") }
+        row(g, "show", R.drawable.lc_sparkles, "What glows show") { page("show") }
+        row(g, "look", R.drawable.lc_sun, "How glows look") { page("look") }
         row(g, "quiet", R.drawable.lc_moon, "Quiet") { page("quiet") }
         row(g, "lock", R.drawable.lc_lock, "Lock screen & screen off") { page("lock") }
         row(g, "battery", R.drawable.lc_battery_charging, "Battery") { page("battery") }
@@ -169,6 +171,19 @@ class SettingsTab(private val a: Page) {
             else -> tr("Opening is off")
         }
         set("opening", if (Prefs.clearAfterReading) open + " · " + tr("cleared after reading") else open)
+
+        val show = ArrayList<String>()
+        show.add(if (Prefs.settleAfter == 0) tr("never settle") else trf("settle after %s", SettingsActions.settleLabel(Prefs.settleAfter)))
+        if (Prefs.remindAfter > 0) show.add(trf("remind after %s", SettingsActions.settleLabel(Prefs.remindAfter * 60)))
+        if (Prefs.showCount) show.add(tr("how many"))
+        if (Prefs.markCalls) show.add(tr("missed calls in red"))
+        set("show", show.joinToString(" · ").replaceFirstChar { it.uppercase(L.locale()) })
+
+        val look = ArrayList<String>()
+        if (Prefs.curveOn && Curve.supported) look.add(tr("bends around corners"))
+        if (Prefs.adaptLight && Ambient.available(a)) look.add(tr("follows the light"))
+        set("look", if (look.isEmpty()) tr("Straight, always the same strength") else
+            look.joinToString(" · ").replaceFirstChar { it.uppercase(L.locale()) })
 
         val q = ArrayList<String>()
         if (Prefs.quietHours) q.add(SettingsActions.timeLabel(a, Prefs.quietStart) + "–" + SettingsActions.timeLabel(a, Prefs.quietEnd))
@@ -227,6 +242,13 @@ object SettingsActions {
         return android.text.format.DateFormat.getTimeFormat(c).format(cal.time)
     }
 
+    /** "30 s" or "5 min". */
+    fun settleLabel(seconds: Int): String = when {
+        seconds == 0 -> tr("Never")
+        seconds < 60 -> trf("%d s", seconds)
+        else -> trf("%d min", seconds / 60)
+    }
+
     fun templatesSummary(): String {
         val templates = Prefs.replyTemplates
         if (templates.isEmpty()) return ""
@@ -282,6 +304,8 @@ class SettingsActivity : Page() {
         key = intent.getStringExtra(EXTRA) ?: "opening"
         val root = ui.vbox()
         val title = when (key) {
+            "show" -> "What glows show"
+            "look" -> "How glows look"
             "quiet" -> "Quiet"
             "lock" -> "Lock screen & screen off"
             "battery" -> "Battery"
@@ -293,6 +317,8 @@ class SettingsActivity : Page() {
         }
         root.addView(ui.back(this, title = tr(title), size = 26f))
         when (key) {
+            "show" -> show(root)
+            "look" -> look(root)
             "quiet" -> quiet(root)
             "lock" -> lock(root)
             "battery" -> battery(root)
@@ -308,6 +334,120 @@ class SettingsActivity : Page() {
     override fun onResume() {
         super.onResume()
         refreshers.forEach { it() }
+    }
+
+    /** What a glow tells you by itself: how new, how many, and whether it was a call. */
+    private fun show(root: LinearLayout) {
+        fun samples(height: Int, vararg v: GlowSample) = ui.hbox().apply {
+            setPadding(dp(16), dp(4), dp(16), dp(16))
+            v.forEachIndexed { i, s -> addView(s, lin(0, dp(height), 1f, start = if (i == 0) 0 else dp(8))) }
+        }
+        val plain = Mark(GlowPalette.swatches[6], "Breathe")
+
+        val s = ui.card()
+        val options = Calm.OPTIONS
+        s.add(choiceItem(R.drawable.lc_clock, "Settle down after", options.map { SettingsActions.settleLabel(it) },
+            options.indexOf(Prefs.settleAfter), { i ->
+                if (options[i] == 0) "Glows keep moving until you read them. This uses more battery."
+                else "A glow moves while it's new, then holds a soft, still line until you read it. A new message starts it moving again. Easier on your eyes and the battery."
+            }) { i -> Prefs.settleAfter = options[i]; GlowController.looksChanged() })
+        val waits = Prefs.REMIND_OPTIONS
+        s.add(choiceItem(R.drawable.lc_bell, "Remind me",
+            waits.map { if (it == 0) tr("Never") else trf("%d min", it) }, waits.indexOf(Prefs.remindAfter), { i ->
+                if (waits[i] == 0) "A glow you haven't read stays lit, but doesn't ask again."
+                else "If something is still unread by then, its glow pulses once more. It wakes the screen only if new messages may."
+            }) { i -> Prefs.remindAfter = waits[i]; GlowController.remindersChanged() })
+        root.addView(s, lin(top = dp(8)))
+
+        val n = ui.card()
+        n.add(toggleItem(R.drawable.lc_layers, "Show how many",
+            "One piece of light for each message waiting, up to five. Each takes the colour of whoever wrote.",
+            "A glow stays in one piece, however many are waiting. People with their own colour still get theirs.",
+            { Prefs.showCount }, { Prefs.showCount = it; GlowController.looksChanged() }))
+        n.addView(samples(84, GlowSample(this, listOf(plain), "1"),
+            GlowSample(this, List(3) { plain }, "3"), GlowSample(this, List(5) { plain }, "5+")))
+        root.addView(n, lin(top = dp(14)))
+
+        val c = ui.card()
+        c.add(toggleItem(R.drawable.lc_phone, "Missed calls stand out",
+            "Red with a heartbeat, whichever app the call came through. They keep beating until you've seen them.",
+            "Missed calls look like any other message.",
+            { Prefs.markCalls }, { Prefs.markCalls = it; GlowController.looksChanged() }))
+        c.addView(samples(72, GlowSample(this, listOf(Marks.missedCall))))
+        // calls only light up when the Phone app has a glow: offer it here, where it matters
+        val offer = ui.vbox().apply { setPadding(dp(16), 0, dp(16), dp(16)) }
+        offer.addView(ui.button("Add your Phone app", primary = false, iconRes = R.drawable.lc_plus) {
+            val pkg = Calls.phoneApp(this) ?: return@button
+            val before = Store.all().map { it.id }
+            val g = Store.newApp(pkg)
+            GlowController.syncAll(before)
+            EdgeListener.rescan()
+            startActivity(EditActivity.intent(this, g.id))
+        })
+        offer.addView(ui.dim("Your Phone app has no glow yet, so its missed calls can't light up.", 13f), lin(top = dp(10)))
+        c.addView(offer)
+        root.addView(c, lin(top = dp(14)))
+
+        val more = ui.card()
+        more.add(toggleItem(R.drawable.lc_phone, "Ringing phone",
+            "The whole edge lights in the caller's colour while the phone rings. Works for any calling app that has a glow.",
+            "Glows stay out of the way while the phone rings.",
+            { Prefs.ringGlow }, { Prefs.ringGlow = it }))
+        more.add(toggleItem(R.drawable.lc_download, "Progress",
+            "Downloads, deliveries and timers fill the glow of their app as they move along, if the app shares its progress.",
+            "Things still under way don't light a glow.",
+            { Prefs.showProgress }, { Prefs.showProgress = it; EdgeListener.rescan() }))
+        more.addView(samples(64, GlowSample(this, listOf(Marks.of(sampleGlow, Fill(0.3f))), "30%"),
+            GlowSample(this, listOf(Marks.of(sampleGlow, Fill(0.75f))), "75%")))
+        more.add(toggleItem(R.drawable.lc_battery_charging, "Charging",
+            "The bottom edge shows the battery level for a few seconds when you plug in.",
+            "Nothing shows when you plug in.",
+            { Prefs.chargeGlow }, { Prefs.chargeGlow = it }))
+        root.addView(more, lin(top = dp(14)))
+        val fix = {
+            val pkg = Calls.phoneApp(this)
+            offer.visibility = if (pkg != null && Apps.installed(pkg) && Store.forPkg(pkg) == null) View.VISIBLE else View.GONE
+        }
+        refreshers.add(fix)
+        fix()
+    }
+
+    private val sampleGlow = Glow("sample", "", mutableListOf(), color = GlowPalette.swatches[8])
+
+    /** How the light itself behaves, the same for every glow. */
+    private fun look(root: LinearLayout) {
+        val c = ui.card()
+        val auto = (Curve.reported(this) / resources.displayMetrics.density).toInt()
+        lateinit var size: View
+        if (Curve.supported) {
+            c.add(toggleItem(R.drawable.lc_corner, "Follow the screen's curve",
+                "Glows near a corner bend around it.",
+                "Glows always run straight along their edge.",
+                { Prefs.curveOn }, { Prefs.curveOn = it; size.visibility = if (it) View.VISIBLE else View.GONE; c.tidyDividers(); GlowController.refit() }))
+            size = sliderItem(null, "Corner size", 0, Prefs.CURVE_MAX, if (Prefs.curveSize > 0) Prefs.curveSize else auto,
+                { v -> if (v == 0) tr("Automatic") else trf("%d dp", v) }) { v ->
+                // the phone's own size stays automatic, so it is right after a change of phone too
+                Prefs.curveSize = if (v == auto) 0 else v
+                GlowController.refit()
+            }
+            c.add(size)
+            size.visibility = if (Prefs.curveOn) View.VISIBLE else View.GONE
+            c.tidyDividers()
+        } else c.add(ui.item(R.drawable.lc_corner, "Follow the screen's curve", "Needs Android 10 or newer."))
+        root.addView(c, lin(top = dp(8)))
+        root.addView(ui.dim(
+            if (!Curve.supported) "Glows run straight along their edge on this phone."
+            else if (auto > 0) "Glint uses the corner size your phone reports. Change it if a glow doesn't sit on the curve."
+            else "Your phone doesn't report its corner size, so set it here until a glow near a corner sits on the curve.", 13f),
+            lin(top = dp(10), start = dp(4), end = dp(4)))
+
+        val l = ui.card()
+        if (Ambient.available(this)) l.add(toggleItem(R.drawable.lc_sun, "Follow the light around you",
+            "Softer in a dark room, stronger in sunlight. Uses the light sensor only while a glow is showing.",
+            "Glows keep the same strength everywhere.",
+            { Prefs.adaptLight }, { Prefs.adaptLight = it; GlowController.syncLight(); GlowController.looksChanged() }))
+        else l.add(ui.item(R.drawable.lc_sun, "Follow the light around you", "This phone has no light sensor."))
+        root.addView(l, lin(top = dp(14)))
     }
 
     private fun opening(root: LinearLayout) {

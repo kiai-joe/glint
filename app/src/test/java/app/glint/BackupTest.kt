@@ -91,8 +91,12 @@ class BackupTest {
         assertNotNull(Backup.parse(backup(g, settings = """{"tab":2}""")))
         assertNull(Backup.parse(backup(g, settings = """{"corner_resume_charge":"yes"}""")))
         assertNull(Backup.parse(backup(g, settings = """{"corner_rest_fullscreen":"yes"}""")))
-        assertNotNull(Backup.parse(backup(g, settings = """{"corner_rest_fullscreen":true,"corner_resume_after_call":false,"corner_rest_locked":true}""")))
-        assertNull(Backup.parse(backup(g, settings = """{"corner_rest_locked":"no"}""")))
+        assertNotNull(Backup.parse(backup(g, settings = """{"corner_rest_fullscreen":true,"corner_resume_after_call":false,"corner_rest_calls":true}""")))
+        assertNull(Backup.parse(backup(g, settings = """{"corner_rest_calls":"no"}""")))
+        // corners on a locked phone used to be a setting; an old backup can't bring it back
+        val old = Backup.parse(backup(g, settings = """{"corner_rest_locked":false,"corner_rest_calls":true}"""))
+        assertNotNull(old)
+        assertEquals(mapOf<String, Any>("corner_rest_calls" to true), old!!.settings)
     }
 
     @Test
@@ -114,6 +118,12 @@ class BackupTest {
                     "language" -> "sw"
                     "theme" -> Theme.DARK
                     "reply_templates" -> "On my way\nLater"
+                    "corner_timeout_stops" -> "30,60"
+                    "corner_timer_stops" -> "5,10"
+                    "corner_volume_stops" -> "0,50,100"
+                    "corner_profiles" -> Corners.profilesJson(listOf(
+                        Corners.AppProfile("com.example.one", mapOf(Corners.TL to Corners.Act.MEDIA))))
+                    "corner_app_pairs" -> Corners.pairsJson(listOf(Corners.AppPair("com.example.one", "com.example.two")))
                     else -> "value"
                 }
                 "set" -> setOf("com.example.one", "com.example.two")
@@ -126,6 +136,9 @@ class BackupTest {
                     "hint_alpha" -> 70
                     "tab" -> 2
                     "haptic_level" -> 2
+                    "settle_after" -> 300
+                    "remind_after" -> 30
+                    "curve_size" -> 34
                     else -> 1
                 }
             }
@@ -179,5 +192,40 @@ class BackupTest {
         val old = Backup.parse(backup())!!
         assertNull(old.created)
         assertNull(old.appVersion)
+    }
+
+    @Test
+    fun peopleAndGlowSettingsAreChecked() {
+        fun with(people: String) = Backup.parse(backup(glow("com.a", listOf("com.a"), ""","people":$people""")))
+        val ok = with("""[{"name":"Amina","color":-45149,"anim":"Comet"},{"name":"Mum","color":-20448,"anim":""}]""")
+        assertNotNull(ok)
+        assertEquals(listOf("Amina", "Mum"), ok!!.glows[0].people.map { it.name })
+        assertNull(with(""""Amina""""))
+        assertNull(with("""[{"color":1}]"""))
+        assertNull(with("""[{"name":"Amina","color":"red"}]"""))
+        assertNull(with("""[{"name":"Amina","color":1,"anim":"Nope"}]"""))
+        val g = glow("com.a", listOf("com.a"))
+        assertNotNull(Backup.parse(backup(g, settings = """{"settle_after":300,"show_count":false,"mark_calls":false}""")))
+        assertNull(Backup.parse(backup(g, settings = """{"settle_after":45}""")))
+        assertNull(Backup.parse(backup(g, settings = """{"show_count":1}""")))
+    }
+
+    @Test
+    fun tuningAndHoursAreChecked() {
+        fun with(extra: String) = Backup.parse(backup(glow("com.a", listOf("com.a"), ",$extra")))
+        val ok = with(""""tuning":{"Comet":[150,80]},"schedule":{"on":true,"days":31,"start":480,"end":1020}""")
+        assertNotNull(ok)
+        assertEquals(Tune(150, 80), ok!!.glows[0].tune("Comet"))
+        assertEquals(Tune.NORMAL, ok.glows[0].tune("Breathe"))
+        assertEquals(Schedule(true, 31, 480, 1020), ok.glows[0].schedule)
+        assertNull(with(""""tuning":{"Comet":[900,80]}"""))
+        assertNull(with(""""tuning":{"Nope":[100,80]}"""))
+        assertNull(with(""""tuning":{"Comet":[100]}"""))
+        assertNull(with(""""schedule":{"on":true,"days":0,"start":480,"end":1020}"""))
+        assertNull(with(""""schedule":{"on":true,"days":31,"start":1440,"end":1020}"""))
+        assertNull(with(""""schedule":"always""""))
+        val g = glow("com.a", listOf("com.a"))
+        assertNull(Backup.parse(backup(g, settings = """{"remind_after":7}""")))
+        assertNull(Backup.parse(backup(g, settings = """{"curve_size":200}""")))
     }
 }

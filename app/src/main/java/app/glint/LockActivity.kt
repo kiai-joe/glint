@@ -54,23 +54,6 @@ class LockActivity : Activity() {
         }
 
         fun refresh() { current?.get()?.glowsChanged() }
-
-        private var pendingUnlock: (() -> Unit)? = null
-
-        /** From a glow over the lock screen: ask for the PIN or fingerprint, then run [action]. */
-        fun unlockThen(c: Context, action: () -> Unit) {
-            pendingUnlock = action
-            val i = Intent(c, LockActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
-                .putExtra("unlock", true)
-            if (runCatching { c.startActivity(i) }.isSuccess) {
-                Handler(Looper.getMainLooper()).postDelayed({
-                    if (!showing && pendingUnlock != null) LockAccess.postFullScreen(c, i)
-                }, 450)
-                return
-            }
-            LockAccess.postFullScreen(c, i)
-        }
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -115,27 +98,12 @@ class LockActivity : Activity() {
         registerSystemReceiver(this, receiver, IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_USER_PRESENT)
         })
-        if (intent.getBooleanExtra("unlock", false)) { lockView.visibility = View.INVISIBLE; unlockPending(); return }
         if (waking) startWake()
-    }
-
-    private fun unlockPending() {
-        val action = pendingUnlock ?: run { finish(); return }
-        pendingUnlock = null
-        val km = getSystemService(KeyguardManager::class.java)
-        if (km == null || !km.isKeyguardLocked) { action(); finish(); return }
-        unlocking = true
-        km.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
-            override fun onDismissSucceeded() { unlocking = false; action(); finish() }
-            override fun onDismissCancelled() { unlocking = false; finish() }
-            override fun onDismissError() { unlocking = false; finish() }
-        })
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         LockAccess.cancel(this)
-        if (intent.getBooleanExtra("unlock", false)) { unlockPending(); return }
         if (intent.getBooleanExtra("wake", false) && dimmed) startWake()
         glowsChanged()
     }
@@ -261,7 +229,7 @@ class LockView(private val act: LockActivity) : View(act) {
     private var date = ""
 
     /** Glows came or went: work out their places again on the next frame. */
-    private val slots = HashMap<String, GlowPainter.Slot>()
+    private val memory = HashMap<String, GlowStrip.Memory>()
 
     fun glowsChanged() { segsFor = -1L; invalidate() }
 
@@ -305,22 +273,23 @@ class LockView(private val act: LockActivity) : View(act) {
             segs = GlowController.segments(ids, w, h)
             segsFor = key
         }
-        val t = SystemClock.elapsedRealtime() / 1000f
+        val t = Anims.clock(SystemClock.elapsedRealtime())
+        val bend = Curve.bend(context, w, h)
         for ((id, s) in segs) {
             val g = Store.get(id) ?: continue
-            val slot = slots.getOrPut(id) { GlowPainter.Slot() }
+            val mem = memory.getOrPut(id) { GlowStrip.Memory() }
             val edgeLine = when (s.edge) { 0 -> 0f; 1 -> w; 2 -> 0f; else -> h }
-            GlowPainter.draw(cv, s.edge, edgeLine, s.start, s.len,
-                context.dpf(g.thickness.toFloat()), context.dpf(g.bloom.toFloat()), g.color,
-                if (GlowController.lowPower) "Steady" else g.animation, t, 0.8f, slot = slot)
+            GlowStrip.draw(cv, s.edge, edgeLine, s.start, s.len,
+                context.dpf(g.thickness.toFloat()), context.dpf(g.bloom.toFloat()), resources.displayMetrics.density,
+                GlowController.marks(id), t, mem, 0.8f, calm = GlowController.calmLevel(id), still = GlowController.lowPower, bend = bend)
         }
         if (segs.isNotEmpty()) {
             hintP.textSize = context.dpf(12.5f)
             cv.drawText(tr("Tap a glow to unlock and read it · tap anywhere else to close"), w / 2, h - context.dpf(48f), hintP)
         }
         cv.restore()
-        // battery saver: redraw once a second (for the clock) instead of animating
-        if (isShown && alpha > 0f) postInvalidateDelayed(if (GlowController.lowPower) 1000L else 33L)
+        // battery saver, or every glow settled: redraw once a second (for the clock) instead of animating
+        if (isShown && alpha > 0f) postInvalidateDelayed(if (GlowController.lowPower || segs.keys.none { GlowController.moving(it) }) 1000L else 33L)
     }
 
     @SuppressLint("ClickableViewAccessibility")

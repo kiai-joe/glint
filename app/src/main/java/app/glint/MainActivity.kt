@@ -315,8 +315,9 @@ class MainActivity : Page() {
     }
 
     private fun appRow(g: Glow): View {
-        val sub = if (g.group) trf("%1\$d apps · %2\$s · %3\$s", g.pkgs.size, tr(g.animation), g.placeName())
-            else if (!g.enabled) tr("Off") else trf("%1\$s · %2\$s", tr(g.animation), g.placeName())
+        val rest = if (g.enabled) g.restText(this) else null
+        val sub = if (g.group && rest == null) trf("%1\$d apps · %2\$s · %3\$s", g.pkgs.size, tr(g.animation), g.placeName())
+            else if (!g.enabled) tr("Off") else if (rest != null) rest else trf("%1\$s · %2\$s", tr(g.animation), g.placeName())
         val trail = ui.hbox().apply { gravity = Gravity.CENTER_VERTICAL }
         trail.addView(EdgeThumb(this).apply { glow = g }, lin(dp(22), dp(38), end = dp(12)))
         val t = Toggle(this)

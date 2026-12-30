@@ -37,9 +37,10 @@ object Corners {
         CALL("call", "Call volume", "Slide to change the volume of calls", "phone"),
         SPEED("speed", "Speed dial", "Slide to a contact, lift to call them", "contact"),
         GLOWS("glows", "Glows", "Slide to a glowing app, lift to read it", "sparkles", glint = true),
-        QUIET("quiet", "Quiet the glows", "Slide to a length, lift to pause the glows", "moon", glint = true);
+        QUIET("quiet", "Quiet the glows", "Slide to a length, lift to pause the glows", "moon", glint = true),
+        PROFILE("profile", "Quick profile", "Slide to a recent app or saved app pair, lift to open", "layers");
 
-        val picker: Boolean get() = this == APPS || this == TOOLS || this == SPEED || this == GLOWS
+        val picker: Boolean get() = this == APPS || this == TOOLS || this == SPEED || this == GLOWS || this == PROFILE
         val volume: Boolean get() = this == MEDIA || this == RING || this == ALARM || this == NOTIF || this == CALL
 
         companion object {
@@ -56,9 +57,18 @@ object Corners {
         PLAY("play", "Play / Pause", "Plays or pauses what is playing", "play"),
         NEXT("next", "Next track", "Skips to the next track", "next"),
         PREV("prev", "Previous track", "Goes back a track", "prev"),
-        WIFI("wifi", "Wi-Fi", "Opens the Wi-Fi panel", "wifi"),
-        BLUETOOTH("bluetooth", "Bluetooth", "Opens Bluetooth settings", "bluetooth"),
+        MUTE("mute", "Mute media", "Mutes or restores media sound", "volume_off"),
+        VOLUME_PRESET("volume_preset", "Volume preset", "Cycles media volume 25 › 50 › 75 › 100%", "volume"),
+        WIFI("wifi", "Wi-Fi", "Opens the Wi-Fi panel or settings", "wifi"),
+        BLUETOOTH("bluetooth", "Bluetooth", "Opens the Bluetooth panel or settings", "bluetooth"),
+        MOBILE_DATA("mobile_data", "Mobile data", "Opens internet settings to turn mobile data on or off", "signal"),
         AIRPLANE("airplane", "Airplane mode", "Opens the airplane mode setting", "airplane"),
+        SCREEN_OFF("screen_off", "Screen off", "Turns the screen off · needs accessibility service", "lock"),
+        POWER_MENU("power_menu", "Power menu", "Shows the power menu · needs accessibility service", "power"),
+        SCREENSHOT("screenshot", "Screenshot", "Takes a screenshot · needs Android 14+ and accessibility service", "camera"),
+        SHADE("shade", "Notification shade", "Opens the notification shade · needs accessibility service", "bell"),
+        OPEN_GLINT("open_glint", "Open Glint", "Opens the Glint app", "sparkles"),
+        CAMERA("camera", "Open camera", "Opens your camera app", "camera"),
         AWAKE("awake", "Stay awake", "Keeps the screen on until you turn it off · ends when corners pause", "coffee"),
         CODE("code", "Copy latest code", "Copies the newest verification code", "copy");
 
@@ -69,6 +79,69 @@ object Corners {
 
     /** A saved speed-dial contact. Only the name and number are kept. */
     data class Contact(val name: String, val number: String)
+
+    /** Two apps opened together from Quick profile (best-effort side by side). */
+    data class AppPair(val first: String, val second: String) {
+        fun toJson(): JSONObject = JSONObject().put("first", first).put("second", second)
+        companion object {
+            fun fromJson(o: JSONObject): AppPair? {
+                val a = o.optString("first").trim()
+                val b = o.optString("second").trim()
+                if (a.isEmpty() || b.isEmpty() || a == b) return null
+                return AppPair(a, b)
+            }
+        }
+    }
+
+    /** Per-app corner profile: while [pkg] is in front, corners in [acts] use that swipe action. */
+    data class AppProfile(val pkg: String, val acts: Map<Int, Act>) {
+        fun toJson(): JSONObject = JSONObject().put("pkg", pkg).put("acts", JSONObject().apply {
+            for ((id, act) in acts) put(id.toString(), act.id)
+        })
+
+        companion object {
+            fun fromJson(o: JSONObject): AppProfile? {
+                val pkg = o.optString("pkg").trim()
+                if (pkg.isEmpty()) return null
+                val a = o.optJSONObject("acts") ?: return null
+                val acts = LinkedHashMap<Int, Act>()
+                for (key in a.keys()) {
+                    val id = key.toIntOrNull() ?: return null
+                    if (id !in IDS) return null
+                    val act = Act.values().firstOrNull { it.id == a.optString(key) } ?: return null
+                    acts[id] = act
+                }
+                if (acts.isEmpty()) return null
+                return AppProfile(pkg, acts)
+            }
+        }
+    }
+
+    // Ruler stop options. Users choose subsets in "Ruler stops".
+    val TIMEOUT_OPTIONS = intArrayOf(15, 30, 60, 120, 300, 600, 1800)
+    val TIMER_OPTIONS = intArrayOf(1, 2, 3, 4, 5, 10, 15, 20, 25, 30, 45, 60, 90, 120)
+    val VOLUME_OPTIONS = intArrayOf(0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100)
+    val DEFAULT_TIMEOUT_STOPS: List<Int> = TIMEOUT_OPTIONS.toList()
+    val DEFAULT_TIMER_STOPS: List<Int> = TIMER_OPTIONS.toList()
+    val DEFAULT_VOLUME_STOPS: List<Int> = VOLUME_OPTIONS.toList()
+
+    /** Strict parse of a saved CSV stop list; empty/invalid entries fall back to [fallback]. */
+    fun stops(text: String?, pool: IntArray, fallback: List<Int>): List<Int> {
+        if (text.isNullOrBlank()) return fallback
+        val picked = text.split(',').mapNotNull { it.trim().toIntOrNull() }.filter { it in pool }.toSet()
+        val out = pool.filter { it in picked }
+        return if (out.isEmpty()) fallback else out
+    }
+
+    fun validStops(text: String, pool: IntArray): Boolean {
+        val parts = text.split(',').map { it.trim() }
+        if (parts.isEmpty() || parts.any { it.isEmpty() }) return false
+        val nums = parts.map { it.toIntOrNull() ?: return false }
+        if (nums.size != nums.toSet().size) return false
+        return nums.all { it in pool }
+    }
+
+    fun stopsText(stops: List<Int>): String = stops.joinToString(",")
 
     /**
      * A gesture can be "none", "ruler" (opens this corner's swipe action), "toggle" (toggle back),
@@ -208,6 +281,71 @@ object Corners {
         changed()
     }
 
+    /** Resets every corner to its starting setup; global preferences stay as they are. */
+    fun resetAll() { saveAll(IDS.map { Corner.defaults(it) }) }
+
+    /** Swaps the setup of two corners, keeping each physical corner id. */
+    fun swap(list: List<Corner>, a: Int, b: Int): List<Corner> {
+        if (a == b) return list
+        val ca = list.firstOrNull { it.id == a } ?: return list
+        val cb = list.firstOrNull { it.id == b } ?: return list
+        return IDS.map { id ->
+            when (id) {
+                a -> cb.copy(id = a)
+                b -> ca.copy(id = b)
+                else -> list.firstOrNull { it.id == id } ?: Corner.defaults(id)
+            }
+        }
+    }
+
+    /** Mirrors left and right: top-left swaps with top-right, bottom-left with bottom-right. */
+    fun mirror(list: List<Corner>): List<Corner> = swap(swap(list, TL, TR), BL, BR)
+
+    /** Copies one corner's setup to each target corner in [targets]. */
+    fun copyTo(list: List<Corner>, from: Int, targets: Set<Int>): List<Corner> {
+        val src = list.firstOrNull { it.id == from } ?: return list
+        return IDS.map { id ->
+            if (id in targets && id != from) src.copy(id = id)
+            else list.firstOrNull { it.id == id } ?: Corner.defaults(id)
+        }
+    }
+
+    /** Profiles are stored as a small JSON array and validated strictly. */
+    fun parseProfiles(text: String?): List<AppProfile>? {
+        if (text.isNullOrBlank()) return emptyList()
+        val arr = runCatching { JSONArray(text) }.getOrNull() ?: return null
+        val out = ArrayList<AppProfile>()
+        val seen = HashSet<String>()
+        for (i in 0 until arr.length()) {
+            val o = arr.opt(i) as? JSONObject ?: return null
+            val p = AppProfile.fromJson(o) ?: return null
+            if (!seen.add(p.pkg)) return null
+            out.add(p)
+            if (out.size > 40) return null
+        }
+        return out
+    }
+
+    fun profilesJson(list: List<AppProfile>): String = JSONArray(list.map { it.toJson() }).toString()
+
+    fun parsePairs(text: String?): List<AppPair>? {
+        if (text.isNullOrBlank()) return emptyList()
+        val arr = runCatching { JSONArray(text) }.getOrNull() ?: return null
+        val out = ArrayList<AppPair>()
+        val seen = HashSet<String>()
+        for (i in 0 until arr.length()) {
+            val o = arr.opt(i) as? JSONObject ?: return null
+            val p = AppPair.fromJson(o) ?: return null
+            val key = listOf(p.first, p.second).sorted().joinToString("|")
+            if (!seen.add(key)) return null
+            out.add(p)
+            if (out.size > 12) return null
+        }
+        return out
+    }
+
+    fun pairsJson(list: List<AppPair>): String = JSONArray(list.map { it.toJson() }).toString()
+
     /** True when two corners on the same side would grab the same touch area. */
     fun overlaps(a: Corner, b: Corner): Boolean {
         if (a.id == b.id || !a.enabled || !b.enabled) return false
@@ -226,6 +364,10 @@ object Corners {
         }
         return out
     }
+
+    /** Touch width in dp, widened when "Easier to tap" is on. */
+    fun touchWidth(c: Corner, wide: Boolean): Int =
+        if (wide) (maxOf(c.width, 16) + 16).coerceAtMost(64) else c.width
 
     /** The next inset to try after Android Back took a swipe. */
     fun nextInset(current: Int): Int {
@@ -356,8 +498,10 @@ object CornerPrefs {
     internal val BACKUP_KEYS = setOf(
         "corners", "corners_on", "corners_paused", "corner_hints", "hint_color", "hint_alpha",
         "extra_dim", "corner_landscape", "corner_off_apps", "corner_haptic", "corners_intro", "tab",
-        "corner_rest_locked", "corner_rest_calls", "corner_rest_keyboard", "corner_rest_fullscreen",
-        "corner_resume_charge", "corner_resume_after_call", "corner_resume_apps"
+        "corner_rest_calls", "corner_rest_keyboard", "corner_rest_fullscreen",
+        "corner_resume_charge", "corner_resume_after_call", "corner_resume_apps",
+        "corner_timeout_stops", "corner_timer_stops", "corner_volume_stops", "corner_profiles",
+        "corner_app_pairs"
     )
 
     /** Sentinel for "paused until the next unlock" in [pausedUntil]. */
@@ -369,7 +513,6 @@ object CornerPrefs {
     /** When a timed pause ends (wall-clock millis), [PAUSE_UNLOCK], or 0 for "until I resume". */
     var pausedUntil: Long get() = sp.getLong("corner_paused_until", 0L); set(v) = sp.edit().putLong("corner_paused_until", v).apply()
     var restLandscape: Boolean get() = sp.getBoolean("corner_landscape", false); set(v) = sp.edit().putBoolean("corner_landscape", v).apply()
-    var restLocked: Boolean get() = sp.getBoolean("corner_rest_locked", true); set(v) = sp.edit().putBoolean("corner_rest_locked", v).apply()
     var restCalls: Boolean get() = sp.getBoolean("corner_rest_calls", true); set(v) = sp.edit().putBoolean("corner_rest_calls", v).apply()
     var restKeyboard: Boolean get() = sp.getBoolean("corner_rest_keyboard", true); set(v) = sp.edit().putBoolean("corner_rest_keyboard", v).apply()
     var restFullscreen: Boolean get() = sp.getBoolean("corner_rest_fullscreen", true); set(v) = sp.edit().putBoolean("corner_rest_fullscreen", v).apply()
@@ -378,6 +521,23 @@ object CornerPrefs {
     var resumeApps: Set<String>
         get() = sp.getStringSet("corner_resume_apps", emptySet())?.toSet() ?: emptySet()
         set(v) = sp.edit().putStringSet("corner_resume_apps", HashSet(v)).apply()
+    var timeoutStops: List<Int>
+        get() = Corners.stops(sp.getString("corner_timeout_stops", null), Corners.TIMEOUT_OPTIONS, Corners.DEFAULT_TIMEOUT_STOPS)
+        set(v) = sp.edit().putString("corner_timeout_stops", Corners.stopsText(v)).apply()
+    var timerStops: List<Int>
+        get() = Corners.stops(sp.getString("corner_timer_stops", null), Corners.TIMER_OPTIONS, Corners.DEFAULT_TIMER_STOPS)
+        set(v) = sp.edit().putString("corner_timer_stops", Corners.stopsText(v)).apply()
+    var volumeStops: List<Int>
+        get() = Corners.stops(sp.getString("corner_volume_stops", null), Corners.VOLUME_OPTIONS, Corners.DEFAULT_VOLUME_STOPS)
+        set(v) = sp.edit().putString("corner_volume_stops", Corners.stopsText(v)).apply()
+    var profiles: List<Corners.AppProfile>
+        get() = Corners.parseProfiles(sp.getString("corner_profiles", null)) ?: emptyList()
+        set(v) = sp.edit().putString("corner_profiles", Corners.profilesJson(v)).apply()
+    fun profileFor(pkg: String?): Corners.AppProfile? =
+        if (pkg.isNullOrBlank()) null else profiles.firstOrNull { it.pkg == pkg }
+    var appPairs: List<Corners.AppPair>
+        get() = Corners.parsePairs(sp.getString("corner_app_pairs", null)) ?: emptyList()
+        set(v) = sp.edit().putString("corner_app_pairs", Corners.pairsJson(v)).apply()
 
     fun pauseUntil(at: Long) {
         if (at == PAUSE_UNLOCK) { paused = true; pausedUntil = PAUSE_UNLOCK; return }

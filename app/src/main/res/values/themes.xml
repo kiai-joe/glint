@@ -60,6 +60,19 @@
         <item name="android:windowLightStatusBar">true</item>
     </style>
 
+    <!-- UnlockActivity: nothing of its own to see, just the wallpaper behind the phone's unlock prompt -->
+    <style name="Theme.Glint.Unlock" parent="Theme.Glint">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowShowWallpaper">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:colorBackgroundCacheHint">@null</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+
     <style name="Theme.Glint.Lock" parent="Theme.Glint">
         <item name="android:windowBackground">@android:color/black</item>
         <item name="android:windowAnimationStyle">@null</item>
