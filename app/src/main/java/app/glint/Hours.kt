@@ -28,6 +28,7 @@ fun Glow.restText(c: android.content.Context): String? {
     return when {
         until > 0L -> trf("Snoozed until %s", SettingsActions.clockAt(c, until))
         !schedule.allows(System.currentTimeMillis()) -> tr("Off now") + " · " + schedule.text(c)
+        !Modes.allows(id) -> trf("Dark in %s mode", Modes.active()?.name ?: "")
         else -> null
     }
 }

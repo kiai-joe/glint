@@ -77,6 +77,7 @@ class QuietTimeline(c: Context) : View(c) {
 
     fun describe() {
         contentDescription = if (!Prefs.quietHours) tr("Quiet hours are off")
+            else if (Prefs.quietWeek.isNotEmpty()) tr("Different times each day")
             else trf("Quiet from %1\$s to %2\$s", SettingsActions.timeLabel(context, Prefs.quietStart), SettingsActions.timeLabel(context, Prefs.quietEnd))
         invalidate()
     }
@@ -89,13 +90,12 @@ class QuietTimeline(c: Context) : View(c) {
         r.set(0f, barTop, w, barTop + barH)
         cv.drawRoundRect(r, rad, rad, track)
         span.color = if (Prefs.quietHours) 0x99F6C66E.toInt() else C.LINE_STRONG
-        val s = Prefs.quietStart / 1440f; val e = Prefs.quietEnd / 1440f
         cv.save()
         cv.clipRect(0f, barTop, w, barTop + barH)
-        if (s <= e) { r.set(s * w, barTop, e * w, barTop + barH); cv.drawRoundRect(r, rad, rad, span) }
-        else {
-            r.set(s * w, barTop, w + rad, barTop + barH); cv.drawRoundRect(r, rad, rad, span)
-            r.set(-rad, barTop, e * w, barTop + barH); cv.drawRoundRect(r, rad, rad, span)
+        for ((from, to) in Rules.quietToday()) {
+            // parts that run into the next or the last day keep a flat end there
+            r.set(if (from == 0) -rad else from / 1440f * w, barTop, if (to == 1440) w + rad else to / 1440f * w, barTop + barH)
+            cv.drawRoundRect(r, rad, rad, span)
         }
         cv.restore()
         val cal = java.util.Calendar.getInstance()

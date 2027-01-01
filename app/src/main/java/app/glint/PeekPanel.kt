@@ -43,6 +43,12 @@ object PeekPanel {
         fun snooze(row: NotifBuffer.Row, durationMs: Long): Boolean
         /** The snoozed row has left the panel. */
         fun snoozed(row: NotifBuffer.Row)
+        /** Give someone who wrote a colour of their own, or change the one they have. */
+        fun person(name: String)
+        /** Keep this chat dark until [until]. */
+        fun mute(row: NotifBuffer.Row, until: Long)
+        /** The muted row has left the panel. */
+        fun muted(row: NotifBuffer.Row)
         /** Rows still available to restore after an accidental clear. */
         fun undoCount(): Int
         /** Restores the last cleared rows. */
@@ -236,8 +242,8 @@ object PeekPanel {
         }
     }
 
-    /** Milliseconds until the next 08:00: later today when it's past midnight, else tomorrow. */
-    private fun untilMorning(): Long = Rules.nextMorning() - System.currentTimeMillis()
+    /** Milliseconds until the next morning, at the time set in Quiet. */
+    private fun untilMorning(): Long = Rules.morning() - System.currentTimeMillis()
 
     /** The newest unread messages, with older retained messages expandable in place. */
     private fun threadView(c: Context, ui: Ui, g: Glow, r: NotifBuffer.Row): View {
@@ -373,11 +379,18 @@ object PeekPanel {
             }
             chips.addView(snoozeChip, lin(WRAP, WRAP))
         }
+        // colours and mutes for whoever wrote, folded away until asked for (or their name is held)
+        val moreBox = moreList(c, ui, g, r, host, status)
+        if (moreBox != null) {
+            moreBox.tag = MORE
+            chips.addView(ui.chipButton("More", null) { toggleMore(moreBox) }, lin(WRAP, WRAP, start = if (chips.childCount > 0) c.dp(8) else 0))
+        }
         if (chips.childCount > 0) actions.addView(android.widget.HorizontalScrollView(c).apply {
             isHorizontalScrollBarEnabled = false
             clipToPadding = false
             addView(chips)
         }, lin(MATCH, WRAP))
+        if (moreBox != null) actions.addView(moreBox, lin(MATCH, WRAP, top = c.dp(10)))
         // full width, so the sideways-scrolling row isn't cut to the width of its first chip
         holder.addView(actions, lin(MATCH, WRAP).apply {
             bottomMargin = c.dp(10)
@@ -489,6 +502,60 @@ object PeekPanel {
         return outer
     }
 
+    private const val MORE = "more"
+
+    private fun toggleMore(box: View) {
+        box.visibility = if (box.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+    }
+
+    /** "Give Amina a colour", "Mute for 8 hours": what can be done about who wrote. Null when nothing can. */
+    private fun moreList(c: Context, ui: Ui, g: Glow, r: NotifBuffer.Row, host: Host, status: android.widget.TextView): View? {
+        if (r.fill != null || r.missedCall || r.key.startsWith("glint-test-") || r.title.isBlank()) return null
+        val box = ui.vbox().apply {
+            visibility = View.GONE
+            background = GradientDrawable().apply { cornerRadius = c.dpf(16f); setColor(C.SURFACE) }
+            clipToOutline = true
+        }
+        fun line(icon: Int, title: String, sub: String?, act: () -> Unit) {
+            if (box.childCount > 0) box.addView(View(c).apply { setBackgroundColor(C.LINE) }, lin(MATCH, maxOf(1, c.dp(0.8f)), start = c.dp(14), end = c.dp(14)))
+            val col = ui.vbox().apply { setPadding(c.dp(12), 0, 0, 0) }
+            col.addView(ui.text(ui.user(title), 14.5f, C.TEXT, F.medium))
+            if (sub != null) col.addView(ui.dim(ui.user(sub), 12f))
+            box.addView(ui.hbox().apply {
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                minimumHeight = c.dp(50)
+                setPadding(c.dp(14), c.dp(7), c.dp(14), c.dp(7))
+                addView(ui.lucide(icon, 17, C.TEXT))
+                addView(col, lin(0, WRAP, 1f))
+                setOnClickListener { act() }
+            })
+        }
+        // in a group chat, everyone who wrote lately; otherwise the chat itself
+        val names = if (r.groupChat) (r.thread.asReversed().mapNotNull { it.sender } + listOfNotNull(r.sender))
+            .filter { it.isNotBlank() }.distinctBy { People.key(it) }.take(3).ifEmpty { listOf(r.title) } else listOf(r.title)
+        for (n in names) {
+            val had = g.people.any { People.same(it.name, n) }
+            val short = Rules.shorten(n.trim().removePrefix("~").trim(), 22)
+            line(R.drawable.lc_sparkles, trf(if (had) "Change %s's colour" else "Give %s a colour", short),
+                if (had || names.size > 1) null else tr("Know who it is before you look")) { host.person(n) }
+        }
+        fun mute(label: String, until: Long) {
+            val at = SettingsActions.whenAt(c, until)
+            line(R.drawable.lc_volume_off, tr(label), trf("Until %s", at)) {
+                host.mute(r, until)
+                box.visibility = View.GONE
+                status.visibility = View.VISIBLE
+                status.setTextColor(C.OK)
+                status.text = trf("Muted until %s", at)
+                status.postDelayed({ host.muted(r) }, 1100)
+            }
+        }
+        val now = System.currentTimeMillis()
+        mute("Mute this chat for 8 hours", now + 8 * 3_600_000L)
+        mute("Mute this chat for a week", now + 7 * 86_400_000L)
+        return box
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     private fun row(c: Context, ui: Ui, g: Glow, r: NotifBuffer.Row, host: Host): View {
         val box = ui.vbox().apply {
@@ -547,31 +614,41 @@ object PeekPanel {
         // that wanders a little still counts. Only a clear sideways drag becomes a swipe-to-clear.
         val slop = android.view.ViewConfiguration.get(c).scaledTouchSlop.toFloat()
         var x0 = 0f; var y0 = 0f; var swiping = false; var dragged = false
+        // holding the name opens the same list as More; a hold is never also a tap
+        var held = false
+        val hold = Runnable {
+            box.findViewWithTag<View>(MORE)?.let { held = true; Haptics.click(c); box.alpha = 1f; toggleMore(it) }
+        }
         box.setOnClickListener { host.open(r) }
         box.setOnTouchListener { v, ev ->
             val dx = ev.rawX - x0; val dy = ev.rawY - y0
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    x0 = ev.rawX; y0 = ev.rawY; swiping = false; dragged = false; v.alpha = 0.85f
+                    x0 = ev.rawX; y0 = ev.rawY; swiping = false; dragged = false; held = false; v.alpha = 0.85f
+                    if (ev.y <= top.bottom + c.dp(6)) v.postDelayed(hold, android.view.ViewConfiguration.getLongPressTimeout().toLong())
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (!swiping) {
                         if (abs(dx) > slop && abs(dx) > abs(dy)) {
                             swiping = true; v.parent?.requestDisallowInterceptTouchEvent(true)
                         } else if (abs(dx) > slop || abs(dy) > slop) dragged = true
+                        if (swiping || dragged) v.removeCallbacks(hold)
                     }
                     if (swiping) { v.translationX = dx; v.alpha = 1f - min(0.7f, abs(dx) / c.dpf(300f)) }
                 }
                 MotionEvent.ACTION_UP -> {
                     v.alpha = 1f
+                    v.removeCallbacks(hold)
                     if (swiping && abs(dx) > c.dpf(90f)) {
                         v.animate().translationX(dx * 2.2f).alpha(0f).setDuration(140)
                             .withEndAction { host.cleared(r) }.start()
+                    } else if (held && !swiping) {
+                        // the list is open now; lifting the finger does nothing more
                     } else if (!swiping && !dragged) {
                         v.performClick()   // the click listener above opens the message
                     } else v.animate().translationX(0f).setDuration(140).start()
                 }
-                MotionEvent.ACTION_CANCEL -> { v.alpha = 1f; v.animate().translationX(0f).setDuration(140).start() }
+                MotionEvent.ACTION_CANCEL -> { v.removeCallbacks(hold); v.alpha = 1f; v.animate().translationX(0f).setDuration(140).start() }
             }
             true
         }

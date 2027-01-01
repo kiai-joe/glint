@@ -7,18 +7,24 @@ object Rules {
     /** "Morning" everywhere in Glint: snoozing a message and quieting the glows. */
     const val MORNING_HOUR = 8
 
-    /** The next [MORNING_HOUR]:00: today if it hasn't come yet, otherwise tomorrow. */
-    fun nextMorning(now: Long = System.currentTimeMillis()): Long {
-        val cal = java.util.Calendar.getInstance().apply {
+    /**
+     * The next morning: today's if it hasn't come yet, otherwise tomorrow's. It starts at [weekday]
+     * minutes after midnight, or at [weekend] on Saturdays and Sundays.
+     */
+    fun nextMorning(now: Long = System.currentTimeMillis(), weekday: Int = MORNING_HOUR * 60, weekend: Int = weekday): Long {
+        fun on(add: Int) = Calendar.getInstance().apply {
             timeInMillis = now
-            set(java.util.Calendar.HOUR_OF_DAY, MORNING_HOUR)
-            set(java.util.Calendar.MINUTE, 0)
-            set(java.util.Calendar.SECOND, 0)
-            set(java.util.Calendar.MILLISECOND, 0)
-        }
-        if (cal.timeInMillis <= now) cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
-        return cal.timeInMillis
+            add(Calendar.DAY_OF_YEAR, add)
+            val d = get(Calendar.DAY_OF_WEEK)
+            val m = if (d == Calendar.SATURDAY || d == Calendar.SUNDAY) weekend else weekday
+            set(Calendar.HOUR_OF_DAY, m / 60); set(Calendar.MINUTE, m % 60)
+            set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        return on(0).takeIf { it > now } ?: on(1)
     }
+
+    /** The next morning at the times set in Quiet. */
+    fun morning(now: Long = System.currentTimeMillis()): Long = nextMorning(now, Prefs.morning, Prefs.morningWeekend)
 
     const val DEFAULT_START = 22 * 60
     const val DEFAULT_END = 7 * 60
@@ -56,7 +62,16 @@ object Rules {
         if (!Prefs.quietHours) return false
         val c = Calendar.getInstance()
         val m = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE)
+        QuietWeek.parse(Prefs.quietWeek)?.let { return QuietWeek.quiet(it, QuietWeek.today(), m) }
         return inQuietHours(Prefs.quietStart, Prefs.quietEnd, m)
+    }
+
+    /** The quiet parts of today, from midnight to midnight. */
+    fun quietToday(): List<Pair<Int, Int>> {
+        val week = QuietWeek.parse(Prefs.quietWeek)
+            ?: List(7) { QuietWeek.Night(Prefs.quietStart, Prefs.quietEnd) }.takeIf { Prefs.quietStart != Prefs.quietEnd }
+            ?: return emptyList()
+        return QuietWeek.spans(week, QuietWeek.today())
     }
 
     fun wakeAllowed(g: Glow): Boolean =
@@ -90,18 +105,23 @@ object Rules {
      */
     fun allowed(
         f: Filter, senders: Set<String>, texts: List<String>, starred: Set<String>?
-    ): Boolean {
-        if (!f.anyRule) return true
+    ): Boolean = turnedAway(f, senders, texts, starred) == null
+
+    /** Which rule turns a notification away, with the muted word if that was it; null when it may glow. */
+    fun turnedAway(
+        f: Filter, senders: Set<String>, texts: List<String>, starred: Set<String>?
+    ): Pair<Why, String>? {
+        if (!f.anyRule) return null
         for (t in texts) {
             val lower = t.lowercase()
-            if (f.mutedLower.any(lower::contains)) return false
+            f.mutedLower.firstOrNull(lower::contains)?.let { return Why.WORD to it }
         }
-        if (f.skipOtp && texts.any(::looksLikeOtp)) return false
-        if (f.starredOnly && starred != null) return senders.any { s ->
+        if (f.skipOtp && texts.any(::looksLikeOtp)) return Why.CODE to ""
+        if (f.starredOnly && starred != null && senders.none { s ->
             val digits = s.filter(Char::isDigit)
             s.trim().lowercase() in starred || (digits.length >= 5 && digits in starred)
-        }
-        return true
+        }) return Why.NOT_STARRED to ""
+        return null
     }
 
     /**

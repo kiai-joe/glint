@@ -1,6 +1,7 @@
 package app.glint
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -124,5 +125,19 @@ class NotifBufferTest {
         val slots = NotifBuffer.slots(rows, show = 3)
         // each row holds 2 unread; 2 stacked rows → 4 new behind the count
         assertEquals(4, slots[0].stacked.sumOf { it.unread })
+    }
+
+    private fun chat(text: String, fill: Fill? = null) =
+        NotifBuffer.Row(key = "k", pkg = "p", glowId = "g", title = "Amina", text = text, at = 1L, pi = null, fill = fill)
+    private fun shown(r: NotifBuffer.Row, typing: Boolean = false, undo: Int = 0, photo: String? = null) =
+        NotifBuffer.shown(listOf(r), typing, undo) { photo }
+
+    @Test
+    fun anOpenPanelFollowsTheSameChat() {
+        assertEquals("nothing new", shown(chat("Hi")), shown(chat("Hi")))
+        assertNotEquals("another message in the same notification", shown(chat("Hi")), shown(chat("Are you there?")))
+        assertNotEquals("even while a reply is being typed", shown(chat("Hi"), typing = true), shown(chat("Are you there?"), typing = true))
+        assertNotEquals("its photo arrived", shown(chat("Hi")), shown(chat("Hi"), photo = "uri"))
+        assertNotEquals("the undo ran out", shown(chat("Hi"), undo = 1), shown(chat("Hi")))
     }
 }

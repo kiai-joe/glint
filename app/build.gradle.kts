@@ -10,8 +10,8 @@ android {
         applicationId = "com.edgelite.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 15
-        versionName = "1.7.0"
+        versionCode = 21
+        versionName = "1.9.2"
     }
 
     // Release signing comes from keystore.properties in the project folder (ignored by git), so the
@@ -44,6 +44,11 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
             signingConfig = signingConfigs.findByName("release")
         }
+    }
+    // Only for tools/full-test.sh: Glint under its own name, beside the installed one, with its own data.
+    if (providers.gradleProperty("phoneTest").isPresent) {
+        defaultConfig { testInstrumentationRunner = "app.glint.PhoneTest" }
+        buildTypes { getByName("debug") { applicationIdSuffix = ".phonetest" } }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

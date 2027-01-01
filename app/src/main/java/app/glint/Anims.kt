@@ -55,8 +55,11 @@ object Anims {
 
     fun endFade(f: Float, fade: Float = 0.28f): Float = min(smooth(f / fade), smooth((1f - f) / fade))
 
-    /** Brightness along a bar filled to [fill]: full behind the front, a faint track ahead of it. */
-    fun filled(f: Float, fill: Float): Float = 0.2f + 0.8f * smooth((fill - f) / 0.03f + 0.5f)
+    /** Brightness along a bar filled to [fill]: full behind the front, a faint track ahead of it. [soft] is how gradually it gives way. */
+    fun filled(f: Float, fill: Float, soft: Float = 0.03f): Float = 0.2f + 0.8f * smooth((fill - f) / soft + 0.5f)
+
+    /** How far [f] is along a bar that grows from its middle: 0 at the centre, 1 at either end. */
+    fun fromMiddle(f: Float): Float = kotlin.math.abs(2f * f - 1f)
     fun gauss(x: Float, s: Float): Float = exp(-(x * x) / (2f * s * s))
     private fun frac(x: Float): Float = x - floor(x)
     private fun hash(x: Float): Float = frac(sin(x * 12.9898f) * 43758.5453f)
@@ -206,7 +209,7 @@ object GlowPainter {
         thick: Float, bloom: Float, color: Int, anim: String, t: Float,
         boost: Float = 1f, @Suppress("UNUSED_PARAMETER") segs: Int = 0, age: Float = 99f,
         slot: Slot? = null, pulse: Float = 0f,
-        bend: Bend? = null, fill: Float = -1f, fade: Float = 0.28f
+        bend: Bend? = null, fill: Float = -1f, fade: Float = 0.28f, middle: Boolean = false
     ) {
         val base = Anims.raw(anim, t) * boost + pulse * 0.5f
         val flashing = age < 0.9f
@@ -229,7 +232,9 @@ object GlowPainter {
             val f = pos[i]
             val flash = if (flashing) Anims.arrival(age, f) else 0f
             // side bars fill from the bottom up, the others from left to right
-            val part = if (fill < 0f) 1f else Anims.filled(if (vertical) 1f - f else f, fill)
+            val part = if (fill < 0f) 1f
+                else if (middle) Anims.filled(Anims.fromMiddle(f), fill, 0.2f)
+                else Anims.filled(if (vertical) 1f - f else f, fill)
             val env = ((Anims.per(anim, t, f) * base * part + flash) * Anims.endFade(f, fade)).coerceIn(0f, 1f)
             peak = maxOf(peak, env)
             val c0 = Anims.colorAt(anim, color, t, f)

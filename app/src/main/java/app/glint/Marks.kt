@@ -87,7 +87,11 @@ data class Mark(
 }
 
 /** How far along something is: a download by [fraction], a timer by the clock. */
-data class Fill(val fraction: Float, val from: Long = 0L, val until: Long = 0L) {
+data class Fill(
+    val fraction: Float, val from: Long = 0L, val until: Long = 0L,
+    /** Grows outward from the middle of its bar instead of from one end. */
+    val middle: Boolean = false
+) {
     val timer: Boolean get() = until > 0L
     /** False while an app only says it is busy. */
     val known: Boolean get() = timer || fraction >= 0f
@@ -223,7 +227,8 @@ object GlowStrip {
                 if (still) "Steady" else m.animation, t * m.tune.speed / 100f,
                 // a filling bar holds one brightness, so only its length says anything
                 (if (fill >= 0f) 1.1f else boost) * dim * (1f - k) * m.tune.power / 100f, age = age,
-                slot = mem.moving[i], pulse = pulse, bend = bend, fill = fill, fade = if (fill >= 0f) 0.05f else fade
+                slot = mem.moving[i], pulse = pulse, bend = bend, fill = fill, middle = m.fill?.middle == true,
+                fade = if (fill >= 0f) 0.05f else fade
             )
             // dimming a settled glow twice would make it vanish, so it stops at a visible floor
             if (k > 0f) GlowPainter.draw(

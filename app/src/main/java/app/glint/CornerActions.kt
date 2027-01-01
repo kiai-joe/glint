@@ -196,7 +196,7 @@ object CornerActions {
 
     fun quietUntil(minutes: Int): Long {
         if (minutes > 0) return System.currentTimeMillis() + minutes * 60_000L
-        return Rules.nextMorning()
+        return Rules.morning()
     }
 
     // ------------------------------------------------------------------ reading and setting levels
@@ -371,16 +371,13 @@ object CornerActions {
         val now = System.currentTimeMillis()
         val ev = runCatching { usm.queryEvents(now - 24 * 60 * 60 * 1000L, now) }.getOrNull() ?: return emptyList()
         val e = UsageEvents.Event()
-        val out = ArrayList<String>()
+        val used = ArrayList<String>()
         while (ev.hasNextEvent()) {
             ev.getNextEvent(e)
             if (e.eventType != UsageEvents.Event.MOVE_TO_FOREGROUND) continue
-            val p = e.packageName ?: continue
-            if (p == c.packageName || p in out) continue
-            if (c.packageManager.getLaunchIntentForPackage(p) == null) continue
-            out.add(p)
+            used.add(e.packageName ?: continue)
         }
-        return out.reversed().take(limit)
+        return Corners.lastUsed(used, limit) { it != c.packageName && c.packageManager.getLaunchIntentForPackage(it) != null }
     }
 
     /** Opens the phone app with the number ready; Glint never places the call itself. */

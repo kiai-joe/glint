@@ -94,6 +94,10 @@ class LookTest {
         assertEquals(0.2f, Anims.filled(0.8f, 0.5f), 0.001f)
         assertEquals(0.2f, Anims.filled(0.1f, 0f), 0.001f)
         assertTrue(Anims.filled(0.97f, 1f) > 0.99f)
+        // the battery level grows both ways from the middle: at 60% the middle 60% is lit
+        fun lit(f: Float) = Anims.filled(Anims.fromMiddle(f), 0.6f, 0.2f) > 0.6f
+        assertTrue(lit(0.5f)); assertTrue(lit(0.22f)); assertTrue(lit(0.78f))
+        assertFalse(lit(0.18f)); assertFalse(lit(0.82f))
     }
 
     @Test

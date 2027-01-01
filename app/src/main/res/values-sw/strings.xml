@@ -5,4 +5,5 @@
     <string name="tile_label">Sitisha mianga</string>
     <string name="access_label">Mwangaza wa Glint kwenye skrini iliyofungwa</string>
     <string name="access_desc">Huruhusu Glint kuonyesha mwangaza wako juu ya skrini iliyofungwa, kuweka pembe kando kwa kibodi au programu za skrini nzima, na kutekeleza vitendo vya mfumo unavyochagua kutoka kwenye pembe, kama kuzima skrini, menyu ya nishati au kivuli cha arifa. Glint hukagua aina za madirisha pekee, kamwe skrini yako, unachoandika wala maudhui mengine.</string>
+    <string name="mode_tile_label">Hali ya Glint</string>
 </resources>

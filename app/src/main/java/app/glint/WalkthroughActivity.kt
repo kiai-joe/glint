@@ -21,9 +21,9 @@ import kotlin.math.abs
 import kotlin.math.min
 
 /**
- * First-launch tour: eight short pages with live illustrations covering glows, reading and
- * replying, quick replies, quiet hours, the lock screen, corners and privacy, then permissions.
- * Swipe or tap Next; Skip jumps straight to the end. Can be replayed from Settings or the Corners tab.
+ * First-launch tour with live illustrations, in three parts: glows, corners and privacy, then
+ * permissions. Swipe or tap Next, or tap a part's name to jump to it; Skip leaves. Can be replayed
+ * from Settings; the Corners tab opens the corners part on its own.
  */
 class WalkthroughActivity : Page() {
 
@@ -47,7 +47,16 @@ class WalkthroughActivity : Page() {
     /** The short tour of the Corners tab instead of Glint's own. */
     private val cornersTour get() = intent.getBooleanExtra("corners", false)
 
-    private val steps by lazy { if (cornersTour) cornerSteps() else glowSteps() }
+    /** A named part of the tour and the pages in it. */
+    private class Part(val name: String, val steps: List<Step>)
+
+    private val parts by lazy {
+        if (cornersTour) listOf(Part("Corners", cornerSteps()))
+        else listOf(Part("Glows", glowSteps()), Part("Corners", cornerSteps()), Part("Privacy", privacySteps()))
+    }
+    private val steps by lazy { parts.flatMap { it.steps } }
+    private fun firstOf(part: Int) = parts.take(part).sumOf { it.steps.size }
+    private fun partOf(page: Int) = parts.indices.last { firstOf(it) <= page }
 
     private fun cornerSteps() = listOf(
         Step("Corners",
@@ -75,11 +84,21 @@ class WalkthroughActivity : Page() {
         Step("Corners",
             "Tap or hold.",
             "A tap and a hold can each do one more thing: go back to your last level, turn on the flashlight, or copy the newest verification code.",
-        ) { cornerArt(null) },
+        ) {
+            cornerScene(
+                miniRow(R.drawable.lc_pointer, "Tap", "Back to your last level"),
+                miniRow(R.drawable.lc_flashlight, "Hold", "Flashlight"),
+                miniRow(R.drawable.lc_copy, "Double-tap", "Copy the newest code"))
+        },
         Step("Corners",
             "Never on the lock screen.",
             "Corners hide while the phone is locked. They can also rest while the phone is sideways, or in apps you choose.",
-        ) { cornerArt(null) }
+        ) {
+            cornerScene(
+                miniRow(R.drawable.lc_lock, "Locked phone", "Always hidden"),
+                miniRow(R.drawable.lc_rotate_cw_square, "Phone sideways", "Rest if you like"),
+                miniRow(R.drawable.lc_app_window, "Chosen apps", "Rest if you like"))
+        }
     )
 
     private fun glowSteps() = listOf(
@@ -123,18 +142,10 @@ class WalkthroughActivity : Page() {
             "Even on the lock screen.",
             "Show glows over your real lock screen with the optional accessibility service, or use Glint's own dark clock-and-glow screen. A new notification can wake the screen dimly, and message content still waits for you to unlock.",
             listOf("Optional lock-screen overlay", "Dim wake for new messages")
-        ) { lockArt() },
+        ) { lockArt() }
+    )
 
-        Step("Corners",
-            "Corners that do things.",
-            "Turn four short side strips into controls: swipe in for brightness with extra dim, volume, screen timeout, apps, quick tools or contacts. Tap or hold for one more action, and corners rest on the lock screen, in landscape or in chosen apps.",
-            listOf("Rulers & pickers wrap around corners", "Tap, hold and rest controls")
-        ) {
-            cornerArt { w, h ->
-                RulerView(this, CornerFrame(Corners.TR, w, h), CornerActions.scale(Corners.Act.BRIGHTNESS)).apply { pos = 58f }
-            }
-        },
-
+    private fun privacySteps() = listOf(
         Step("Private & yours",
             "No internet. No accounts.",
             "Every feature is free, with no ads or tracking. Glint has no internet permission, history stays off until you turn it on, and backups and diagnostic logs are saved only where you choose. Make it light or dark, in English or Kiswahili.",
@@ -142,17 +153,29 @@ class WalkthroughActivity : Page() {
         ) { privacyArt() }
     )
 
-    /** A small dark phone holding a live corner drawing, or just the corner lines. */
-    private fun cornerArt(make: ((Float, Float) -> View)?): View {
-        val outer = FrameLayout(this)
+    /** The four corner strips on a phone, with what they do on a card beside it. */
+    private fun cornerScene(vararg rows: View): View {
+        val card = artCard(0xF6C66E)
+        rows.forEachIndexed { k, r -> card.addView(r, lin(top = if (k == 0) 0 else dp(10))) }
+        return scene(CornerPhoneView(this).apply { lit = Corners.IDS.toSet() }, card)
+    }
+
+    /** A small dark phone holding a live corner drawing. */
+    private fun cornerArt(make: (Float, Float) -> View): View {
         val w = dp(200); val h = dp(400)
+        // the drawing needs its full size to look right, so the whole phone is scaled to leave room for the words
+        val scale = (resources.displayMetrics.heightPixels * 0.37f / h).coerceIn(0.55f, 1f)
+        val outer = FrameLayout(this).apply { clipChildren = false }
+        val box = FrameLayout(this).apply { clipChildren = false }
         val phone = FrameLayout(this).apply {
             background = GradientDrawable().apply { cornerRadius = dpf(26f); setColor(0xFF141418.toInt()); setStroke(dp(1), C.LINE_STRONG) }
             clipToOutline = true
         }
-        if (make != null) phone.addView(make(w.toFloat(), h.toFloat()), FrameLayout.LayoutParams(w, h))
-        else phone.addView(CornerPhoneView(this).apply { lit = Corners.IDS.toSet() }, FrameLayout.LayoutParams(w, h))
-        outer.addView(phone, FrameLayout.LayoutParams(w, h, Gravity.CENTER))
+        phone.addView(make(w.toFloat(), h.toFloat()), FrameLayout.LayoutParams(w, h))
+        phone.pivotX = 0f; phone.pivotY = 0f
+        phone.scaleX = scale; phone.scaleY = scale
+        box.addView(phone, FrameLayout.LayoutParams(w, h, Gravity.TOP or Gravity.LEFT))
+        outer.addView(box, FrameLayout.LayoutParams((w * scale).toInt(), (h * scale).toInt(), Gravity.CENTER))
         return outer
     }
 
@@ -176,13 +199,17 @@ class WalkthroughActivity : Page() {
         stage = SwipeStage()
         root.addView(stage, lin(MATCH, 0, 1f))
 
-        // bottom: dots and "2 of 8", then Back and Next
+        // bottom: where you are and "2 of 12", then Back and Next
         val bottom = ui.vbox().apply { setPadding(side, dp(8), side, dp(20)) }
         val where = ui.hbox().apply { gravity = Gravity.CENTER_VERTICAL }
-        dots = ui.hbox().apply { gravity = Gravity.CENTER_VERTICAL; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+        dots = ui.hbox().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            // dots say nothing "2 of 5" doesn't; the names of the parts are buttons
+            if (parts.size == 1) importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
         where.addView(dots, lin(0, WRAP, 1f))
         counter = ui.text("", 13f, C.DIM, F.medium)
-        where.addView(counter)
+        where.addView(counter, lin(WRAP, WRAP, start = dp(14)))
         bottom.addView(where, lin(MATCH, WRAP, bottom = dp(16)))
         val buttons = ui.hbox()
         prev = ui.button("Back", primary = false) { go(index - 1) }
@@ -203,12 +230,18 @@ class WalkthroughActivity : Page() {
             ins
         }
         setContentView(root)
-        show(0, 0)
+        index = (savedInstanceState?.getInt("page") ?: 0).coerceIn(0, steps.lastIndex)
+        show(index, 0)
         if (Build.VERSION.SDK_INT >= 33) {
             val cb = OnBackInvokedCallback { back() }
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb)
             backCallback = cb
         }
+    }
+
+    override fun onSaveInstanceState(out: Bundle) {
+        super.onSaveInstanceState(out)
+        out.putInt("page", index)
     }
 
     override fun onDestroy() {
@@ -286,18 +319,49 @@ class WalkthroughActivity : Page() {
         } else if (old != null) stage.removeView(old)
 
         dots.removeAllViews()
-        for (k in steps.indices) {
+        if (parts.size > 1) for (k in parts.indices) dots.addView(partTab(k, i), lin(0, WRAP, 1f, end = dp(8)))
+        else for (k in steps.indices) {
             val on = k == i
             dots.addView(View(this).apply {
                 background = GradientDrawable().apply { cornerRadius = dpf(4f); setColor(if (on) C.ACCENT else C.LINE_STRONG) }
             }, lin(dp(if (on) 24 else 8), dp(8), start = dp(4), end = dp(4)))
         }
+        // the Corners tab opens these pages the first time it's visited; once is enough
+        if (!cornersTour && parts[partOf(i)].name == "Corners" && i + 1 == firstOf(partOf(i) + 1)) CornerPrefs.seenIntro = true
         val last = i == steps.lastIndex
         next.text = tr(if (last) (if (replay || cornersTour) "Done" else "Set up Glint") else "Next")
         skip.visibility = if (last) View.INVISIBLE else View.VISIBLE
         prev.visibility = if (i == 0) View.GONE else View.VISIBLE
         counter.text = trf("%1\$d of %2\$d", i + 1, steps.size)
         if (dir != 0) stage.announceForAccessibility(trf("%1\$d of %2\$d. %3\$s", i + 1, steps.size, tr(s.title)))
+    }
+
+    /** A part's name over a line that fills as its pages go by; tapping it jumps there. */
+    private fun partTab(part: Int, page: Int): View {
+        val name = tr(parts[part].name)
+        val here = partOf(page) == part
+        val count = parts[part].steps.size
+        val done = (page - firstOf(part) + 1).coerceIn(0, count).toFloat()
+        val box = ui.vbox().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(48)
+            isClickable = true; isFocusable = true
+            contentDescription = name + if (here) ", " + tr("selected") else ""
+            setOnClickListener { if (!here) { Haptics.click(context); go(firstOf(part)) } }
+        }
+        box.addView(ui.text(name, 13f, if (here) C.TEXT else C.DIM, if (here) F.semibold else F.medium).apply {
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        })
+        val line = ui.hbox().apply {
+            background = GradientDrawable().apply { cornerRadius = dpf(2f); setColor(C.LINE_STRONG) }
+        }
+        if (done > 0f) line.addView(View(this).apply {
+            background = GradientDrawable().apply { cornerRadius = dpf(2f); setColor(C.ACCENT) }
+        }, lin(0, dp(4), done))
+        if (done < count) line.addView(View(this), lin(0, dp(4), count - done))
+        box.addView(line, lin(MATCH, dp(4), top = dp(6)))
+        return box
     }
 
     private fun finishTour() {
@@ -375,10 +439,12 @@ class WalkthroughActivity : Page() {
     }
 
     /** A phone on the left with a floating panel card on the right, overlapping part of the screen. */
-    private fun scene(glows: List<Glow>, card: View, lock: Boolean = false, fraction: Float = 0.60f): View {
+    private fun scene(glows: List<Glow>, card: View, lock: Boolean = false, fraction: Float = 0.60f): View =
+        scene(PhoneView(this).apply { this.glows = glows; lockScreen = lock }, card, fraction)
+
+    private fun scene(ph: View, card: View, fraction: Float = 0.60f): View {
         val holder = FrameLayout(this)
         val w = phoneWidth()
-        val ph = PhoneView(this).apply { this.glows = glows; lockScreen = lock }
         holder.addView(ph, FrameLayout.LayoutParams(w, w * 2, Gravity.START or Gravity.CENTER_VERTICAL).apply {
             marginStart = dp(4)
         })

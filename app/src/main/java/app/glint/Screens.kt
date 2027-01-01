@@ -18,63 +18,123 @@ private fun filterRows(rows: List<Pair<String, View>>, q: String) {
 
 // ======================================================================= app picker
 
+/** Gives apps a glow: tick as many as you like, and each starts in its icon's colour in a spot of its own. */
 class PickerActivity : Page() {
     private lateinit var list: Card
+    private lateinit var recent: Card
+    private lateinit var recentHead: View
+    private lateinit var add: TextView
     private val rows = ArrayList<Pair<String, View>>()
+    /** An app that also sent something today is listed twice; both ticks follow the same choice. */
+    private val dots = HashMap<String, MutableList<CheckDot>>()
+    private val picked = LinkedHashSet<String>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        savedInstanceState?.getStringArrayList("picked")?.let { picked.addAll(it) }
         val root = ui.vbox()
-        root.addView(ui.back(this, title = "Choose an app"), lin(bottom = dp(12)))
-        root.addView(ui.search("Search apps") { filterRows(rows, it) })
+        root.addView(ui.back(this, title = "Add apps"), lin(bottom = dp(12)))
+        root.addView(ui.search("Search apps") {
+            if (!::recentHead.isInitialized || !::recent.isInitialized) return@search
+            // searching is for finding one app: the short list steps aside
+            val searching = it.isNotBlank()
+            recentHead.visibility = if (searching || recent.childCount == 0) View.GONE else View.VISIBLE
+            recent.visibility = recentHead.visibility
+            filterRows(rows, it)
+        })
+        recentHead = ui.section("Sent you something today").apply { visibility = View.GONE }
+        root.addView(recentHead)
+        recent = ui.card().apply { visibility = View.GONE }
+        root.addView(recent)
         root.addView(ui.section("All apps"))
         list = ui.card()
         list.add(ui.note("Loading apps…"))
         root.addView(list)
-        scaffold(root)
+        add = ui.button("Add", iconRes = R.drawable.lc_plus) { addPicked() }
+        scaffold(root, add)
+        update()
         thread {
             val apps = Apps.launchable()
             apps.forEach { Apps.icon(it.pkg) }
-            runOnUiThread { show(apps) }
+            runOnUiThread { if (!isFinishing && !isDestroyed) show(apps) }
         }
     }
 
-    private fun pick(a: Apps.Info, existing: Glow?) {
-        val before = Store.all().map { it.id }
-        val g = existing?.takeIf { !it.group } ?: Store.newApp(a.pkg)
-        GlowController.syncAll(before)
-        EdgeListener.rescan()
-        startActivity(EditActivity.intent(this, g.id))
-        finish()
+    override fun onSaveInstanceState(out: Bundle) {
+        super.onSaveInstanceState(out)
+        out.putStringArrayList("picked", ArrayList(picked))
     }
 
-    /** An app in a group only gets its own glow by leaving the group: say so first. */
-    private fun confirmLeaveGroup(a: Apps.Info, group: Glow) {
-        val last = group.pkgs.size == 1
+    private fun update() {
+        ui.setButtonEnabled(add, picked.isNotEmpty(), when (picked.size) {
+            0 -> tr("Choose apps")
+            1 -> tr("Add 1 app")
+            else -> trf("Add %d apps", picked.size)
+        })
+    }
+
+    private fun tick(a: Apps.Info) {
+        if (!picked.remove(a.pkg)) {
+            picked.add(a.pkg)
+            // its colour is read from the icon now, while there is time
+            thread { Apps.iconColor(a.pkg) }
+        }
+        dots[a.pkg]?.forEach { it.checked = a.pkg in picked }
+        update()
+    }
+
+    private fun addPicked() {
+        // an app in a group only gets its own glow by leaving the group: say so first
+        val leaving = picked.mapNotNull { p -> Store.forPkg(p)?.takeIf { it.group }?.let { p to it } }
+        if (leaving.isEmpty()) { finishAdding(); return }
+        val (p, group) = leaving.first()
         Dialogs.builder(this)
-            .setTitle(trf("Give %s its own glow?", a.label))
-            .setMessage(if (last) trf("%1\$s is the only app in %2\$s, so the group goes away and %1\$s glows on its own.", a.label, group.label)
-                else trf("%1\$s will leave %2\$s and glow on its own. Its unread messages move with it.", a.label, group.label))
-            .setPositiveButton(tr("Give it its own glow")) { _, _ -> pick(a, group) }
-            .setNegativeButton(tr("Keep it in the group"), null)
+            .setTitle(if (leaving.size == 1) trf("Give %s its own glow?", Apps.label(p)) else trf("Take %d apps out of their groups?", leaving.size))
+            .setMessage(when {
+                leaving.size > 1 -> tr("Each will glow on its own, and its unread messages move with it. A group with no apps left goes away.")
+                group.pkgs.size == 1 -> trf("%1\$s is the only app in %2\$s, so the group goes away and %1\$s glows on its own.", Apps.label(p), group.label)
+                else -> trf("%1\$s will leave %2\$s and glow on its own. Its unread messages move with it.", Apps.label(p), group.label)
+            })
+            .setPositiveButton(tr("Add")) { _, _ -> finishAdding() }
+            .setNegativeButton(tr("Cancel"), null)
             .show()
     }
 
+    private fun finishAdding() {
+        val before = Store.all().map { it.id }
+        val made = picked.map { Store.newApp(it) }
+        GlowController.syncAll(before)
+        EdgeListener.rescan()
+        // one app: straight to its page, to style it. Several: back to the list they are now in.
+        if (made.size == 1) startActivity(EditActivity.intent(this, made[0].id, EditActivity.LOOK))
+        else android.widget.Toast.makeText(this, trf("%d glows added", made.size), android.widget.Toast.LENGTH_SHORT).show()
+        finish()
+    }
+
+    private fun row(a: Apps.Info): View {
+        val existing = Store.forPkg(a.pkg)
+        if (existing != null && !existing.group)
+            return ui.item(null, ui.user(a.label), "Already glowing", ui.chevron(), leading = ui.icon(a.pkg, 40)) {
+                startActivity(EditActivity.intent(this, existing.id)); finish()
+            }
+        val dot = ui.check(a.pkg in picked) as CheckDot
+        dots.getOrPut(a.pkg) { mutableListOf() }.add(dot)
+        val sub = existing?.let { ui.user(trf("In %s. Tick to give it its own glow.", it.label)) }
+        return ui.item(null, ui.user(a.label), sub, dot, leading = ui.icon(a.pkg, 40)) { tick(a) }
+    }
+
     private fun show(apps: List<Apps.Info>) {
-        list.clearRows(); rows.clear()
+        list.clearRows(); rows.clear(); dots.clear()
+        picked.retainAll(apps.map { it.pkg }.toSet())
+        val byPkg = apps.associateBy { it.pkg }
+        for ((p, _) in Misses.without().take(6)) if (Store.forPkg(p) == null) byPkg[p]?.let { recent.add(row(it)) }
+        if (recent.childCount > 0) { recent.visibility = View.VISIBLE; recentHead.visibility = View.VISIBLE }
         for (a in apps) {
-            val existing = Store.forPkg(a.pkg)
-            val sub: CharSequence? = when {
-                existing == null -> null
-                existing.group -> ui.user(trf("In %s. Tap to give it its own glow.", existing.label))
-                else -> "Already glowing"
-            }
-            val r = ui.item(null, ui.user(a.label), sub, ui.chevron(), leading = ui.icon(a.pkg, 40)) {
-                if (existing != null && existing.group) confirmLeaveGroup(a, existing) else pick(a, existing)
-            }
+            val r = row(a)
             rows.add(a.label.lowercase() to r)
             list.add(r)
         }
+        update()
     }
 }
 

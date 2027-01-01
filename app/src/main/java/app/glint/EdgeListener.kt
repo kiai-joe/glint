@@ -138,7 +138,8 @@ class EdgeListener : NotificationListenerService() {
                             scanActive(); GlowController.lockChanged(); GlowController.resumeFrames(); GlowController.moment(); Waker.onScreenOn(c)
                             CornerController.rebuild() // a second route, in case the corners' own event is late
                         }
-                        Intent.ACTION_SCREEN_OFF -> { GlowController.closePanel(); GlowController.lockChanged() }
+                        // the screen timing out is not reading: what the panel showed stays waiting
+                        Intent.ACTION_SCREEN_OFF -> { GlowController.closePanel(clearRead = false); GlowController.lockChanged() }
                         Intent.ACTION_USER_PRESENT -> { GlowController.lockChanged(); CornerController.rebuild() }
                     }
                 }
@@ -190,7 +191,11 @@ class EdgeListener : NotificationListenerService() {
         val before = NotifBuffer.find(key)
         // most notifications are from apps without a glow (downloads, music, maps…): stop here,
         // before any work, unless an earlier version of this one is glowing
-        if (before == null && Store.forPkg(ownerPkg(sbn)) == null) return
+        if (before == null && Store.forPkg(ownerPkg(sbn)) == null) {
+            // remembered by name only, so Glint can offer it a glow
+            if (message(sbn)) Misses.sent(sbn.packageName)
+            return
+        }
         if (ringing(sbn)) return
         // a download reports many times a second: only a step you could see is worth any work
         if (before?.fill != null) {
@@ -208,6 +213,11 @@ class EdgeListener : NotificationListenerService() {
             return
         }
         val after = NotifBuffer.find(key)
+        if (after != null && after.fill == null) {
+            val why = Store.get(id)?.let { GlowController.darkBecause(it) }
+            if (why == null) Misses.glowed(key)
+            else Misses.add(Misses.Entry(key, sbn.postTime, after.pkg, id, after.title, why))
+        }
         if (after?.fill != null) {
             // progress lights its glow without waking anything, then just moves along
             if (GlowController.isActive(id)) GlowController.progressed(id) else GlowController.arrive(id, quietly = true)
@@ -328,6 +338,13 @@ class EdgeListener : NotificationListenerService() {
         for (id in (gone + turnedAway) - lit) GlowController.rowsChanged(id)
     }
 
+    /** Something new to read, rather than music, a download, or a summary of other notifications. */
+    private fun message(sbn: StatusBarNotification): Boolean {
+        val n = sbn.notification ?: return false
+        val busy = Notification.FLAG_FOREGROUND_SERVICE or Notification.FLAG_GROUP_SUMMARY or Notification.FLAG_ONLY_ALERT_ONCE
+        return !sbn.isOngoing && n.flags and busy == 0
+    }
+
     /** On some phones Android itself posts missed calls; they belong to the Phone app's glow. */
     private fun ownerPkg(sbn: StatusBarNotification): String =
         if (sbn.packageName == "com.android.server.telecom") Calls.phoneApp(this) ?: sbn.packageName else sbn.packageName
@@ -380,8 +397,15 @@ class EdgeListener : NotificationListenerService() {
     private fun take(sbn: StatusBarNotification, active: Lazy<Array<StatusBarNotification>>): String? {
         val pkg = ownerPkg(sbn)
         val glow = Store.forPkg(pkg) ?: return null
-        if (!glow.enabled) return null
         val n: Notification = sbn.notification ?: return null
+        if (!glow.enabled) {
+            if (message(sbn)) {
+                val from = n.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+                Misses.add(Misses.Entry(sbn.key ?: "${sbn.packageName}:${sbn.id}", sbn.postTime, pkg, glow.id,
+                    Rules.cleanTitle(from).ifBlank { Apps.label(pkg) }, Why.OFF))
+            }
+            return null
+        }
         val key2 = sbn.key ?: "${sbn.packageName}:${sbn.id}"
         val fill = fillOf(sbn, NotifBuffer.find(key2))
         // things under way (music, navigation, a running call) stay out, unless they show progress
@@ -422,7 +446,14 @@ class EdgeListener : NotificationListenerService() {
         val filter = glow.filter().let { if (fill != null) it.copy(starredOnly = false, skipOtp = false) else it }
         // contacts are only read when this glow actually asks for starred senders
         val starred = if (filter.starredOnly) Contacts.starred(applicationContext) else null
-        if (!Rules.allowed(filter, senders, texts, starred)) return null
+        val muted = if (fill == null && !missed) ChatMutes.until(glow.id, title) else 0L
+        val away = if (muted > 0L) Why.MUTED_CHAT to "" else Rules.turnedAway(filter, senders, texts, starred)
+        if (away != null) {
+            // a code's title can hold the code itself: name only the app
+            val who = if (away.first == Why.CODE) Apps.label(pkg) else title.ifBlank { Apps.label(pkg) }
+            if (fill == null) Misses.add(Misses.Entry(key2, sbn.postTime, pkg, glow.id, who, away.first, away.second))
+            return null
+        }
         val (reply, replyAll) = Replier.findReplies(n)
         val markRead = Replier.findMarkRead(n)
         val quickActions = Replier.findQuickActions(n, listOf(reply, replyAll, markRead))

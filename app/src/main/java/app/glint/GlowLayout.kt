@@ -22,6 +22,15 @@ fun glowTouchWidthDp(thickDp: Float, bloomDp: Float, wide: Boolean): Float {
     else maxOf(thickDp, 28f, minOf(reach * 0.65f, 40f))
 }
 
+/**
+ * Edge and position for a new glow: down the right side, then down the left, always the spot with
+ * the fewest glows near it, so adding several apps at once doesn't pile them up.
+ */
+fun freeSpot(taken: List<Pair<Int, Float>>): Pair<Int, Float> {
+    val spots = listOf(1, 0).flatMap { e -> listOf(0.16f, 0.42f, 0.68f, 0.92f).map { e to it } }
+    return spots.minByOrNull { (e, p) -> taken.count { it.first == e && kotlin.math.abs(it.second - p) < 0.13f } } ?: spots[0]
+}
+
 /** Where the peek panel is placed on screen, in pixels. */
 data class PanelPlacement(val x: Int, val y: Int)
 

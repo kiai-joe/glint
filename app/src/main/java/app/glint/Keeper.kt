@@ -35,6 +35,7 @@ object Keeper {
     fun check(c: Context) {
         Store.init(c)
         GlowController.init(c)
+        AutoBackup.maybe(c)
         if (!GlowController.hasNotificationAccess()) {
             cancelRetry(c)
             return

@@ -17,9 +17,7 @@ class GlowTile : TileService() {
     override fun onClick() {
         Store.init(this)
         GlowController.init(this)
-        val paused = !Prefs.paused
-        Prefs.paused = paused
-        GlowController.setPaused(paused)
+        GlowController.setPaused(!Prefs.paused)
         sync()
     }
 

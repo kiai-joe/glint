@@ -118,6 +118,8 @@ class BackupTest {
                     "language" -> "sw"
                     "theme" -> Theme.DARK
                     "reply_templates" -> "On my way\nLater"
+                    "quiet_week" -> "1320-420,1320-420,1320-420,1320-420,1380-540,off,1290-390"
+                    "modes" -> Modes.toText(listOf(Mode("a1", "Work", setOf("com.example.one"))))
                     "corner_timeout_stops" -> "30,60"
                     "corner_timer_stops" -> "5,10"
                     "corner_volume_stops" -> "0,50,100"
@@ -147,7 +149,7 @@ class BackupTest {
         values["last_brightness"] = 55
         values["last_media"] = 0
         values["last_quiet"] = -1
-        values["paused_until"] = 123L
+        values["paused_until"] = 0L
         values["onboarded"] = true
 
         val json = Backup.snapshot(emptyList(), values, "1.1.2", "2026-01-01T00:00:00+0000")
@@ -227,5 +229,15 @@ class BackupTest {
         val g = glow("com.a", listOf("com.a"))
         assertNull(Backup.parse(backup(g, settings = """{"remind_after":7}""")))
         assertNull(Backup.parse(backup(g, settings = """{"curve_size":200}""")))
+    }
+
+    @Test
+    fun aTimedPauseIsNotRestoredAsOneWithoutAnEnd() {
+        fun back(prefs: Map<String, Any>) = Backup.parse(Backup.snapshot(emptyList(), prefs, "1"))!!.settings
+        assertEquals(false, back(mapOf("paused" to true, "paused_until" to 9_000L))["paused"])
+        assertEquals(true, back(mapOf("paused" to true, "paused_until" to 0L))["paused"])
+        assertEquals(true, back(mapOf("paused" to true))["paused"])
+        assertEquals(false, back(mapOf("corners_paused" to true, "corner_paused_until" to CornerPrefs.PAUSE_UNLOCK))["corners_paused"])
+        assertEquals(true, back(mapOf("corners_paused" to true, "corner_paused_until" to 0L))["corners_paused"])
     }
 }

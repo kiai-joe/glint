@@ -35,9 +35,27 @@ no ads, and no analytics. Notification data stays on the device.
   its notification), and the bottom edge shows the battery level when you plug in.
 - **Any look** — any colour, or the app icon's own; speed and intensity for each animation; glows
   that bend around the screen's rounded corners (Android 10+) and follow the light in the room.
+- **Less to set up** — tick several apps at once and each gets its icon's colour and a spot of its
+  own, with the apps that sent you something today listed first. Copy one glow's animation, size,
+  edge or colour to any others, with undo.
+- **Why didn't it glow?** — Settings → History → What didn't glow lists messages that stayed dark
+  since Glint started, the reason (a muted word, its hours, a snooze…) and a button to change it.
+  It is kept in memory only, with the sender's name and never the message. The history log groups
+  by day, filters by app and opens the app when you tap a message.
+- **Act on who wrote** — hold a name in the panel, or tap More, to give that person a colour or mute
+  the chat for 8 hours or a week. Muted chats are listed under the glow's Filters tab.
 - **Later, or only at certain times** — hold a glow to snooze it for 15 minutes, an hour or until
   morning; give a glow its own days and hours; and have an unread glow pulse once more after 10 or
   30 minutes. Messages that arrive meanwhile are kept and light up when the glow is back.
+- **Modes** — name a set of glows (Work, Home, Sleep…) and one tap on the Glows tab, or the “Glint
+  mode” Quick Settings tile, lights only those. The others wait and light up when the mode ends.
+- **Quiet hours that fit the week** — one set of times or different ones each day, and your own
+  “morning” for weekdays and weekends wherever Glint says “Until morning”.
+- **Within reach** — hold Glint's icon to pause for an hour, until morning, or open History; search
+  Settings by name or by what a setting does; hold a glow to move it to the top, change the order,
+  snooze it or copy its look.
+- **Battery notes** — a red line when the battery falls to 15% and a green one when charging
+  finishes. They never wake the screen.
 - **Peek without leaving what you are doing** — tap or swipe a glow to open its panel, or choose to
   open panels automatically when a message arrives. Read the
   latest message or conversation thread, expand older unread messages, reply using the app's own
@@ -78,6 +96,8 @@ no ads, and no analytics. Notification data stays on the device.
 - **Local diagnostic log** — recent app events are kept in memory, never uploaded, and can be saved
   to a text file through the system file picker for troubleshooting. Notification text is not
   included.
+- **Weekly backup** — optional: once a week to a folder you choose, keeping the newest four files
+  Glint made there.
 - **Private by design** — no INTERNET permission, no telemetry, no cloud sync, and Android cloud
   backup is disabled. Use the built-in file backup to move your setup.
 - **Corners** — a second tab turns four short strips on the left and right edges (near the top and
@@ -136,7 +156,8 @@ No root access is required.
   last 400 arrivals are then kept in a private file on the phone, never including messages that look
   like one-time codes, and turning history off deletes the file.
 - Apps, groups, and settings are stored in private app preferences. Backup files are only created
-  when you explicitly export one, and they contain your configuration, not notification content.
+  when you export one or turn on the weekly backup, and they contain your configuration, not
+  notification content.
 - Replies are sent back to the originating app through its own notification action. Glint does not
   send them anywhere else.
 - The accessibility service draws over the lock screen and lets Corners' Step aside rules notice
@@ -192,6 +213,17 @@ Run the unit tests and lint:
 ./gradlew testDebugUnitTest lintDebug
 ```
 
+Test everything on a real phone (about 15 to 20 minutes):
+
+```bash
+bash tools/full-test.sh
+```
+
+It installs a separate app, `com.edgelite.app.phonetest`, beside your Glint and removes it afterwards;
+your own Glint and its data are not touched. It posts real notifications, touches the glows, panels
+and corners, opens every screen in both languages and appearances, and ends with the lock screen.
+Results and screenshots go to `test-output/<time>-full/`.
+
 GitHub Actions runs the same checks plus `assembleDebug` on every push and pull request
 (`.github/workflows/ci.yml`). Each run uploads the debug APK, test reports, and lint reports as
 workflow artifacts, and writes the commit changes into the run summary.
@@ -219,8 +251,8 @@ at your keystore; without a valid keystore the release APK is unsigned.
 
 ## First run
 
-1. Open Glint and complete the guided walkthrough of glows, reply templates, quiet hours,
-   lock-screen support, corners and privacy.
+1. Open Glint and complete the guided walkthrough. It has three parts, Glows, Corners and Privacy,
+   and tapping a part's name jumps to it. Replay it from Settings → Walkthrough.
 2. On the Permissions screen, grant **Notification access**.
 3. Grant **Draw over other apps**.
 4. Optionally enable the **Glint lock screen glows** accessibility service (also used for Corner
@@ -236,6 +268,8 @@ at your keystore; without a valid keystore the release APK is unsigned.
 | `Look` (`Bend`, `Curve`, `Ambient`, `Tune`) | Rounded-corner geometry, light sensor, and per-animation speed and intensity |
 | `EdgeLight` | Whole-edge light for a ringing phone and the charging level |
 | `Later` (`Schedule`, `Snoozes`, `NextMoment`) | Per-glow hours, snoozes, and the alarm for reminders |
+| `Misses` / `ChatMutes` | Why something stayed dark, apps without a glow, and chats on mute |
+| `LookPart` | Copying parts of one glow's look to others, and undoing it |
 | `Marks` / `Calm` | Which pieces of light a glow shows (people, count, missed calls), and when it settles |
 | `Rules` | Quiet hours, per-glow filters, missed-call detection, and wake gating |
 | `GlowController` | Owns overlay windows, glow animation, peek panels, bubbles, drag/dock, and lock-screen gating |
@@ -245,7 +279,8 @@ at your keystore; without a valid keystore the release APK is unsigned.
 | `Keeper` / `KeeperJob` / `KeeperBoot` | Reconnects the listener after disconnects, reboots, and app updates |
 | `Store` / `Glow` | App/group configuration, validation, and persistence |
 | `History` | On-device arrival log behind the history screen and weekly stats |
-| `Backup` | Bounded JSON export/import with strict validation |
+| `Backup` / `AutoBackup` | Bounded JSON export/import with strict validation, and the optional weekly copy |
+| `Modes` / `QuietWeek` | Named sets of glows and their tile, and quiet hours for each day |
 | `Corners` / `CornerPrefs` | Corner configuration, validation, and persistence |
 | `CornerController` | Corner touch strips, the ruler and picker overlays, extra dim, and lock/landscape/app hiding |
 | `CornerActions` | Brightness, volumes, timeout, timer, quick tools, speed dial, and copying the latest code |
@@ -263,6 +298,7 @@ app/src/main/res/              Resources, fonts, icons, themes
 app/src/main/res/values-sw/    Kiswahili resources
 app/src/main/res/values-v29/   Android 10+ theme overrides
 app/src/test/java/app/glint/   Unit tests
+app/src/androidTest/           The on-phone test run by tools/full-test.sh
 THIRD_PARTY_NOTICES.md         Font and icon licences
 ```
 

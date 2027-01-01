@@ -38,6 +38,7 @@ object Backup {
         "settle_after" to "i", "show_count" to "b", "mark_calls" to "b",
         "show_progress" to "b", "ring_glow" to "b", "charge_glow" to "b", "remind_after" to "i",
         "curve_on" to "b", "curve_size" to "i", "adapt_light" to "b",
+        "low_glow" to "b", "full_glow" to "b", "quiet_week" to "s", "morning" to "i", "morning_weekend" to "i", "modes" to "s",
         "language" to "s", "reply_templates" to "s", "theme" to "s",
         "quiet_apps" to "set",
         // corners
@@ -89,6 +90,9 @@ object Backup {
         val settings = JSONObject()
         for ((k, v) in prefs) {
             if (kindOf(k) == null || v == null) continue
+            // a pause that ends by itself is over by the time a backup comes back: never restore it as one without an end
+            val ends = when (k) { "paused" -> "paused_until"; "corners_paused" -> "corner_paused_until"; else -> null }
+            if (v == true && ends != null && (prefs[ends] as? Long ?: 0L) != 0L) { settings.put(k, false); continue }
             when (v) {
                 is Boolean, is Int, is String -> settings.put(k, v)
                 is Long -> settings.put(k, v)
@@ -234,6 +238,7 @@ object Backup {
                         if (k == "settle_after" && i !in Calm.OPTIONS) return null
                         if (k == "remind_after" && i !in Prefs.REMIND_OPTIONS) return null
                         if (k == "curve_size" && i !in 0..Prefs.CURVE_MAX) return null
+                        if ((k == "morning" || k == "morning_weekend") && i !in 0..1439) return null
                         if (k.startsWith(LAST_PREFIX) && i !in -1..100) return null
                         i
                     }
@@ -242,6 +247,8 @@ object Backup {
                         if (k == "language" && textValue !in setOf(L.SYSTEM, L.EN, L.SW)) return null
                         if (k == "theme" && textValue !in setOf(Theme.SYSTEM, Theme.LIGHT, Theme.DARK)) return null
                         if (k == "reply_templates" && textValue.lines().count { it.isNotBlank() } > 5) return null
+                        if (k == "quiet_week" && textValue.isNotEmpty() && QuietWeek.parse(textValue) == null) return null
+                        if (k == "modes" && Modes.parse(textValue) == null) return null
                         if (k == "corners" && Corners.parse(textValue) == null) return null
                         if (k == "corner_timeout_stops" && !Corners.validStops(textValue, Corners.TIMEOUT_OPTIONS)) return null
                         if (k == "corner_timer_stops" && !Corners.validStops(textValue, Corners.TIMER_OPTIONS)) return null

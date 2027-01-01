@@ -178,6 +178,17 @@ object Prefs {
     var ringGlow: Boolean get() = b("ring_glow", true); set(v) = pb("ring_glow", v)
     /** Show the battery level for a moment when the phone is plugged in. */
     var chargeGlow: Boolean get() = b("charge_glow", true); set(v) = pb("charge_glow", v)
+    /** Warn once when the battery falls to 15%. */
+    var lowGlow: Boolean get() = b("low_glow", true); set(v) = pb("low_glow", v)
+    /** Say so once when charging is finished. */
+    var fullGlow: Boolean get() = b("full_glow", true); set(v) = pb("full_glow", v)
+    /** Quiet hours for each day ([QuietWeek]), or empty when every day is the same. */
+    var quietWeek: String get() = sp.getString("quiet_week", "") ?: ""; set(v) { sp.edit().putString("quiet_week", v).apply() }
+    /** When "until morning" ends, in minutes after midnight. */
+    var morning: Int get() = i("morning", Rules.MORNING_HOUR * 60).coerceIn(0, 1439); set(v) = pi("morning", v)
+    var morningWeekend: Int get() = i("morning_weekend", Rules.MORNING_HOUR * 60).coerceIn(0, 1439); set(v) = pi("morning_weekend", v)
+    /** Saved modes ([Modes]). Which one is on stays on this phone. */
+    var modes: String get() = sp.getString("modes", "") ?: ""; set(v) { sp.edit().putString("modes", v).apply() }
     /** Minutes until an unread glow pulses once more; 0 never. */
     var remindAfter: Int
         get() = i("remind_after", 0).takeIf { it in REMIND_OPTIONS } ?: 0
@@ -230,7 +241,8 @@ object Prefs {
         "paused", "reply_templates", "theme",
         "settle_after", "show_count", "mark_calls",
         "show_progress", "ring_glow", "charge_glow", "remind_after",
-        "curve_on", "curve_size", "adapt_light"
+        "curve_on", "curve_size", "adapt_light",
+        "low_glow", "full_glow", "quiet_week", "morning", "morning_weekend", "modes"
     )
 
     internal fun raw(): SharedPreferences = sp
@@ -307,16 +319,26 @@ object Store {
         persist()
     }
 
+    /** Puts the glows in the order of [ids]; any it doesn't name keep their order after the rest. */
+    fun reorder(ids: List<String>) {
+        val now = LinkedHashMap(glows)
+        glows.clear()
+        for (id in ids) now.remove(id)?.let { glows[id] = it }
+        glows.putAll(now)
+        persistNow()
+    }
+
     fun remove(id: String) {
         glows.remove(id)
         persist()
     }
 
-    /** Default spot and colour for a newly added glow: right edge, stepping down so new glows don't stack. */
+    /** Default spot and colour for a newly added glow: the emptiest place down the right side, then the left. */
     private fun place(g: Glow) {
         val n = glows.size
-        g.edge = 1
-        g.position = listOf(0.16f, 0.42f, 0.68f, 0.92f)[n % 4]
+        val (edge, position) = freeSpot(glows.values.map { it.edge to it.position })
+        g.edge = edge
+        g.position = position
         // a single-app glow starts in its app's own colour; groups and misses take the palette rotation
         val rotation = GlowPalette.swatches[n % GlowPalette.swatches.size]
         g.color = if (!g.group)

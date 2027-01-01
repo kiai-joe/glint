@@ -219,4 +219,11 @@ class CornersTest {
         assertNotNull(Corners.Tool.of("screen_off"))
         assertNotNull(Corners.Tool.of("camera"))
     }
+
+    @Test
+    fun recentAppsGoByWhenEachWasLastUsed() {
+        val day = listOf("mail", "maps", "chat", "launcher", "mail")
+        assertEquals(listOf("mail", "chat", "maps"), Corners.lastUsed(day, 5) { it != "launcher" })
+        assertEquals(listOf("mail", "chat"), Corners.lastUsed(day, 2) { it != "launcher" })
+    }
 }

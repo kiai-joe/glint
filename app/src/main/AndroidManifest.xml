@@ -64,6 +64,17 @@
         <activity android:name=".PickerActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".EditActivity" android:exported="false" />
         <activity android:name=".AnimPickerActivity" android:exported="false" />
+        <activity android:name=".CopyLookActivity" android:exported="false" />
+        <activity android:name=".OrderActivity" android:exported="false" />
+        <activity android:name=".ModesActivity" android:exported="false" />
+        <activity android:name=".ModeEditActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <!-- What holding Glint's icon offers: does its job and closes without showing anything. -->
+        <activity
+            android:name=".ShortcutActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
         <activity android:name=".PersonActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".CornerProfileActivity" android:exported="false" />
         <activity android:name=".GroupActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
@@ -96,7 +107,6 @@
             android:taskAffinity="app.glint.unlock"
             android:excludeFromRecents="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|keyboardHidden"
-            android:showWhenLocked="true"
             tools:targetApi="27" />
 
         <service
@@ -121,6 +131,17 @@
             android:exported="true"
             android:icon="@drawable/lc_pause"
             android:label="@string/tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".ModeTile"
+            android:exported="true"
+            android:icon="@drawable/lc_layers"
+            android:label="@string/mode_tile_label"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />

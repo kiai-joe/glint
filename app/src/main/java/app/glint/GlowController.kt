@@ -78,7 +78,7 @@ object GlowController {
     private var panelId: String? = null
     private var panelPanelLp: WindowManager.LayoutParams? = null
     private var panelRestoreY: Int? = null
-    /** Last set of row keys shown in the panel; skip rebuild when nothing changed. */
+    /** What the open panel shows; it is only rebuilt when this changes. */
     private var lastPanelRowKeys: List<String> = emptyList()
     private var replying = false
     private var undoGlow: String? = null
@@ -180,7 +180,7 @@ object GlowController {
 
     /** Restarts the loop even if a stale frame is still queued, so a fast screen-off/on cannot strand it. */
     fun resumeFrames() {
-        if (::ctx.isInitialized) { calm.screenOn(SystemClock.elapsedRealtime()); startSeconds(); syncLight() }
+        if (::ctx.isInitialized) { calm.screenOn(SystemClock.elapsedRealtime()); startSeconds(); syncLight(); main.postDelayed({ sayBattery() }, 900) }
         if (!::ctx.isInitialized || lowPower || strips.isEmpty() || !Waker.interactive(ctx)) return
         choreo.removeFrameCallback(frame)
         framing = true
@@ -297,8 +297,8 @@ object GlowController {
         if (!::ctx.isInitialized) return
         Prefs.raw().edit().putLong("paused_until", at).apply()
         main.removeCallbacks(pauseEnd)
-        if (at <= System.currentTimeMillis()) { if (Prefs.paused) setPaused(false); notifyChanged(); return }
-        setPaused(true)
+        if (at <= System.currentTimeMillis()) { if (Prefs.paused) applyPause(false); notifyChanged(); return }
+        applyPause(true)
         main.postDelayed(pauseEnd, (at - System.currentTimeMillis()).coerceAtMost(6 * 3600_000L))
         notifyChanged()
     }
@@ -311,7 +311,7 @@ object GlowController {
         val left = at - System.currentTimeMillis()
         if (left <= 0) {
             Prefs.raw().edit().putLong("paused_until", 0L).apply()
-            if (Prefs.paused) setPaused(false); notifyChanged()
+            if (Prefs.paused) applyPause(false); notifyChanged()
         } else {
             main.removeCallbacks(pauseEnd)
             main.postDelayed(pauseEnd, left.coerceAtMost(6 * 3600_000L))
@@ -347,12 +347,25 @@ object GlowController {
         if (i != null && i.action == Intent.ACTION_BATTERY_CHANGED) {
             val level = i.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1)
             val scale = i.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100)
+            val was = if (plugged < 0) -1 else batteryPct
             if (level >= 0 && scale > 0) batteryPct = level * 100 / scale
             val st = i.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1)
             charging = st == android.os.BatteryManager.BATTERY_STATUS_CHARGING || st == android.os.BatteryManager.BATTERY_STATUS_FULL
             val plug = i.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0)
             // only the moment of plugging in counts, not finding the phone already plugged at the start
             if (plugged == 0 && plug != 0) pluggedIn()
+            val full = plug != 0 && (batteryPct >= 100 || st == android.os.BatteryManager.BATTERY_STATUS_FULL)
+            when {
+                plug == 0 -> {
+                    fullSaid = false
+                    if (batteryNote == FULL) batteryNote = 0
+                    if (was > LOW_AT && batteryPct <= LOW_AT) { batteryNote = LOW; sayBattery() }
+                }
+                // already full when plugged in, or when Glint started: nothing has just finished
+                full && (plugged <= 0) -> fullSaid = true
+                full && !fullSaid -> { fullSaid = true; batteryNote = FULL; sayBattery() }
+            }
+            if (plug != 0 && batteryNote == LOW) batteryNote = 0
             plugged = plug
         }
         refreshPower()
@@ -371,6 +384,24 @@ object GlowController {
         chargeShownAt = now
         // the phone lights its own screen first
         main.postDelayed({ if (edgeFree()) EdgeLight.charge(ctx, batteryPct) }, 500)
+    }
+
+    private val LOW_AT = 15
+    private val LOW = 1
+    private val FULL = 2
+    /** Something to say about the battery that hasn't been seen yet: [LOW], [FULL] or 0. */
+    private var batteryNote = 0
+    private var fullSaid = false
+
+    /** Shows the note now, or when the screen is next on: it never wakes the phone for this. */
+    private fun sayBattery() {
+        val note = batteryNote
+        if (note == 0 || !::ctx.isInitialized) return
+        if ((note == LOW && !Prefs.lowGlow) || (note == FULL && !Prefs.fullGlow) || Prefs.paused) { batteryNote = 0; return }
+        if (!edgeFree()) return
+        batteryNote = 0
+        if (note == LOW) EdgeLight.charge(ctx, batteryPct, trf("Battery low · %d%%", batteryPct))
+        else EdgeLight.charge(ctx, 100, tr("Fully charged"))
     }
 
     /** True when a band of light may be drawn right now. */
@@ -416,8 +447,8 @@ object GlowController {
     private val reminders = HashMap<String, Long>()
     private val nextMoment by lazy { NextMoment(ctx) { moment() } }
 
-    /** True while a glow is snoozed or outside its hours: messages are kept, nothing lights. */
-    fun resting(g: Glow): Boolean = Snoozes.until(g.id) > 0L || !g.schedule.allows(System.currentTimeMillis())
+    /** True while a glow is snoozed, outside its hours or left out of the mode that is on: messages are kept, nothing lights. */
+    fun resting(g: Glow): Boolean = Snoozes.until(g.id) > 0L || !g.schedule.allows(System.currentTimeMillis()) || !Modes.allows(g.id)
 
     /** Lights, rests and reminds whatever is due now, then waits for what comes next. */
     fun moment() {
@@ -435,6 +466,13 @@ object GlowController {
             if (isActive(id) && panelId != id && NotifBuffer.unreadCount(id) > 0) remind(id)
         }
         syncLater()
+    }
+
+    /** Another mode, or none: light what may light now and rest the others. */
+    fun modeChanged() {
+        if (!::ctx.isInitialized) return
+        moment()
+        notifyChanged()
     }
 
     /** Pulses a waiting glow once more, waking the screen only if a new message could. */
@@ -526,6 +564,8 @@ object GlowController {
      */
     fun lockChanged() {
         if (!::ctx.isInitialized) return
+        // a battery note the lock screen held back can show now
+        main.postDelayed({ sayBattery() }, 900)
         val hidden = lockHidden()
         val vis = if (hidden) View.GONE else View.VISIBLE
         for (s in strips.values) s.touch.visibility = vis
@@ -579,10 +619,19 @@ object GlowController {
     fun segmentsVersion(): Int = segVersion
     fun heldIds(): Set<String> = held.toSet()
 
-    /** Pauses or resumes every glow (Quick Settings tile). Resume re-lights what's still in the shade. */
+    /** Pauses until resumed, or resumes, every glow (Quick Settings tile). Ends any timed pause. */
     fun setPaused(paused: Boolean) {
         if (!::ctx.isInitialized) return
+        // a timer left from an earlier pause must not end this one
+        main.removeCallbacks(pauseEnd)
+        Prefs.raw().edit().putLong("paused_until", 0L).apply()
+        applyPause(paused)
+    }
+
+    /** Resuming re-lights what's still in the shade. */
+    private fun applyPause(paused: Boolean) {
         Prefs.paused = paused
+        runCatching { Shortcuts.sync(ctx) }
         if (paused) {
             closePanel(clearRead = false)
             ringKey = null
@@ -622,7 +671,19 @@ object GlowController {
         reveal(id, wake = !quietly && loud, autoOpen = !quietly && loud, fresh = !repeat)
     }
 
+    /** Why a message for [g] would stay dark right now, or null when it lights. */
+    fun darkBecause(g: Glow): Why? = when {
+        Prefs.paused -> Why.PAUSED
+        Snoozes.until(g.id) > 0L -> Why.SNOOZED
+        !g.schedule.allows(System.currentTimeMillis()) -> Why.HOURS
+        !Modes.allows(g.id) -> Why.MODE
+        Quiet.shouldHold(ctx) -> Why.QUIET_APP
+        !canDraw() -> Why.NO_PERMISSION
+        else -> null
+    }
+
     private fun reveal(id: String, wake: Boolean, autoOpen: Boolean = wake, fresh: Boolean = true) {
+        if (canDraw()) Misses.lit(id)
         if (fresh || !calm.known(id)) calm.fresh(id, SystemClock.elapsedRealtime())
         if (fresh) { armReminder(id); syncLater() }
         active[id] = SystemClock.elapsedRealtime()
@@ -802,6 +863,7 @@ object GlowController {
             NotifBuffer.clear(id)
             parked.remove(id)
             Snoozes.end(id)
+            if (g == null) Misses.forget(id)
             hide(id)
             return
         }
@@ -1124,6 +1186,7 @@ object GlowController {
         }
         panelPanelLp = lp
         panelWin = win
+        lastPanelRowKeys = panelShows(id)
         win.post {
             placePanel(lp, g, id, win.height, w, h)
             runCatching { wm.updateViewLayout(win, lp) }
@@ -1135,13 +1198,15 @@ object GlowController {
         }
     }
 
+    private fun panelShows(id: String): List<String> =
+        NotifBuffer.shown(NotifBuffer.rows(id), typing = replying, undo = if (undoGlow == id) undoRows.size else 0)
+
     private fun refreshPanel() {
         val id = panelId ?: return
         val g = Store.get(id) ?: return
         val win = panelWin ?: return
-        // skip the full rebuild when the row set is unchanged (e.g. rapid rowsChanged calls)
-        // (progress counts in steps of 5%, and not while a reply is being typed)
-        val keys = NotifBuffer.rows(g.id).map { r -> r.key + if (r.fill != null && !replying) ":" + r.fill.percent() / 5 else "" }
+        // skip the full rebuild when nothing on it changed (e.g. rapid rowsChanged calls)
+        val keys = panelShows(id)
         if (keys == lastPanelRowKeys) return
         lastPanelRowKeys = keys
 
@@ -1182,6 +1247,8 @@ object GlowController {
         win.post {
             val (w, h) = ScreenSize.current(ctx)
             placePanel(lp, g, id, win.height, w, h)
+            // still typing: stay up clear of the keyboard, and go to the new place afterwards
+            if (replying) { panelRestoreY = lp.y; lp.y = ctx.dp(48) }
             runCatching { wm.updateViewLayout(win, lp) }
         }
     }
@@ -1276,6 +1343,9 @@ object GlowController {
             rowsChanged(id)
         }
         override fun cleared(row: NotifBuffer.Row) {
+            // a reply or "Mark read" clears a moment later: something newer in that chat stays
+            val now = NotifBuffer.find(row.key)
+            if (now != null && now.at > row.at && (now.text != row.text || now.thread != row.thread)) return
             NotifBuffer.drop(row, keepImage = true)
             rememberClear(id, listOf(row))
             rowsChanged(id)
@@ -1296,6 +1366,15 @@ object GlowController {
         override fun action(row: NotifBuffer.Row, action: Notification.Action): Boolean = Replier.fire(ctx, action)
         override fun snooze(row: NotifBuffer.Row, durationMs: Long): Boolean = EdgeListener.snooze(row.key, durationMs)
         override fun snoozed(row: NotifBuffer.Row) { NotifBuffer.drop(row); rowsChanged(id) }
+        override fun person(name: String) {
+            val had = Store.get(id)?.people?.firstOrNull { People.same(it.name, name) }
+            closePanel(clearRead = false)
+            runCatching {
+                ctx.startActivity(PersonActivity.intent(ctx, id, had?.name, name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }
+        override fun mute(row: NotifBuffer.Row, until: Long) = ChatMutes.mute(id, row.title, until)
+        override fun muted(row: NotifBuffer.Row) { NotifBuffer.drop(row); rowsChanged(id) }
         override fun undoCount(): Int = if (undoGlow == id) undoRows.size else 0
         override fun undoClear(): Boolean = restoreCleared()
         override fun keyboard(field: android.widget.EditText?) = panelKeyboard(field)
@@ -1425,7 +1504,7 @@ object GlowController {
     /** What a glow can be put off for, each with when it ends. */
     fun snoozeChoices(): List<Pair<String, Long>> {
         val now = System.currentTimeMillis()
-        return listOf(tr("15 minutes") to now + 15 * 60_000L, tr("1 hour") to now + 3600_000L, tr("Until morning") to Rules.nextMorning(now))
+        return listOf(tr("15 minutes") to now + 15 * 60_000L, tr("1 hour") to now + 3600_000L, tr("Until morning") to Rules.morning(now))
     }
 
     private fun removeUndoPill() {

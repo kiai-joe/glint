@@ -46,8 +46,9 @@ class PersonActivity : Page() {
     companion object {
         private const val PICK_CONTACT = 51
         /** [person] is the name being edited, or null to add someone. */
-        fun intent(c: Context, id: String, person: String? = null) =
-            Intent(c, PersonActivity::class.java).putExtra("id", id).putExtra("person", person)
+        /** @param suggest a name to start with when adding someone */
+        fun intent(c: Context, id: String, person: String? = null, suggest: String? = null) =
+            Intent(c, PersonActivity::class.java).putExtra("id", id).putExtra("person", person).putExtra("suggest", suggest)
     }
 
     private lateinit var g: Glow
@@ -69,7 +70,7 @@ class PersonActivity : Page() {
         val editing = intent.getStringExtra("person")
         before = editing?.let { n -> g.people.firstOrNull { it.name == n } }
         if (editing != null && before == null) { finish(); return }
-        name = savedInstanceState?.getString("name") ?: before?.name ?: ""
+        name = savedInstanceState?.getString("name") ?: before?.name ?: intent.getStringExtra("suggest")?.trim()?.take(Person.NAME_MAX) ?: ""
         color = savedInstanceState?.getInt("color") ?: before?.color ?: freeColour()
         anim = savedInstanceState?.getString("anim") ?: before?.animation ?: ""
         build()

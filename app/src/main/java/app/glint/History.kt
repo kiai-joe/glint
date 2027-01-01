@@ -17,7 +17,9 @@ object History {
     private const val MAX = 400
     private const val TEXT_MAX = 400
 
-    data class Entry(val at: Long, val pkg: String, val glow: String, val title: String, val text: String)
+    data class Entry(val at: Long, val pkg: String, val glow: String, val title: String, val text: String,
+                     /** The Android notification it came from, to open the message itself while it is still there. */
+                     val key: String = "")
 
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -73,7 +75,7 @@ object History {
                     runCatching {
                         val o = JSONObject(l)
                         Entry(o.optLong("at"), o.optString("pkg"), o.optString("glow"),
-                            o.optString("title"), o.optString("text"))
+                            o.optString("title"), o.optString("text"), o.optString("key"))
                     }.getOrNull()
                 }
             }.getOrDefault(emptyList())

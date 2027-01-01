@@ -118,10 +118,63 @@ class SettingsTab(private val a: Page) {
 
     private fun page(key: String) = a.startActivity(SettingsActivity.intent(a, key))
 
+    private lateinit var found: LinearLayout
+    private lateinit var groups: LinearLayout
+
+    /** Opens the place [key] names, showing [find] on it when it is one setting on a page. */
+    private fun go(key: String, find: String? = null) {
+        when (key) {
+            "templates" -> a.startActivity(Intent(a, TemplatesActivity::class.java))
+            "modes" -> a.startActivity(Intent(a, ModesActivity::class.java))
+            "status" -> a.startActivity(Intent(a, PermissionsActivity::class.java))
+            "language" -> SettingsActions.chooseLanguage(a)
+            "tour" -> a.startActivity(Intent(a, WalkthroughActivity::class.java).putExtra("replay", true))
+            else -> if (key.startsWith("glow:")) {
+                // a setting each glow has for itself: ask which one
+                val glows = Store.all()
+                val tab = key.substringAfter(':').toInt()
+                when (glows.size) {
+                    0 -> a.startActivity(Intent(a, PickerActivity::class.java))
+                    1 -> a.startActivity(EditActivity.intent(a, glows[0].id, tab))
+                    else -> Dialogs.builder(a).setTitle(tr("For which glow?"))
+                        .setItems(glows.map { it.label }.toTypedArray()) { d, i ->
+                            d.dismiss(); a.startActivity(EditActivity.intent(a, glows[i].id, tab))
+                        }
+                        .setNegativeButton(tr("Cancel"), null).show()
+                }
+            } else a.startActivity(SettingsActivity.intent(a, key).putExtra(SettingsActivity.FIND, find))
+        }
+    }
+
+    private fun search(q: String) {
+        val typing = q.isNotBlank()
+        groups.visibility = if (typing) View.GONE else View.VISIBLE
+        found.visibility = if (typing) View.VISIBLE else View.GONE
+        found.removeAllViews()
+        if (!typing) return
+        val card = ui.card()
+        val hits = SettingsSearch.find(q) { tr(it) }
+        if (hits.isEmpty()) card.add(ui.note("Nothing matches that search."))
+        for (e in hits) {
+            val where = when {
+                e.page.startsWith("glow:") -> tr("In each glow")
+                SettingsActivity.title(e.page) != null -> tr(SettingsActivity.title(e.page)!!)
+                else -> null
+            }
+            card.add(ui.item(null, e.title, where?.let { ui.user(it) }, ui.chevron()) { go(e.page, e.title) })
+        }
+        found.addView(card, lin(top = dp(14)))
+    }
+
     private fun build() {
         view.addView(ui.display(tr("Settings"), 32f), lin(top = dp(14), bottom = dp(2)))
+        found = ui.vbox().apply { visibility = View.GONE }
+        groups = ui.vbox()
+        view.addView(ui.search("Search settings") { search(it) }, lin(top = dp(10)))
+        view.addView(found)
+        view.addView(groups)
 
-        view.addView(ui.section("How glows behave"))
+        groups.addView(ui.section("How glows behave"))
         val g = ui.card()
         row(g, "opening", R.drawable.lc_chevrons_right, "Opening & reading") { page("opening") }
         row(g, "show", R.drawable.lc_sparkles, "What glows show") { page("show") }
@@ -129,17 +182,18 @@ class SettingsTab(private val a: Page) {
         row(g, "quiet", R.drawable.lc_moon, "Quiet") { page("quiet") }
         row(g, "lock", R.drawable.lc_lock, "Lock screen & screen off") { page("lock") }
         row(g, "battery", R.drawable.lc_battery_charging, "Battery") { page("battery") }
-        view.addView(g)
+        row(g, "modes", R.drawable.lc_layers, "Modes") { go("modes") }
+        groups.addView(g)
 
-        view.addView(ui.section("Messages"))
+        groups.addView(ui.section("Messages"))
         val m = ui.card()
         row(m, "templates", R.drawable.lc_reply, "Reply templates") {
             a.startActivity(Intent(a, TemplatesActivity::class.java))
         }
         row(m, "history", R.drawable.lc_history, "History") { page("history") }
-        view.addView(m)
+        groups.addView(m)
 
-        view.addView(ui.section("Glint"))
+        groups.addView(ui.section("Glint"))
         val s = ui.card()
         statusTrail = ui.text("", 13f, C.WARN, F.medium).apply { setPadding(dp(8), 0, dp(4), 0) }
         s.add(ui.item(R.drawable.lc_shield_check, "Status & permissions", null,
@@ -153,8 +207,8 @@ class SettingsTab(private val a: Page) {
         row(s, "tour", R.drawable.lc_sparkles, "Walkthrough") {
             a.startActivity(Intent(a, WalkthroughActivity::class.java).putExtra("replay", true))
         }
-        view.addView(s)
-        view.addView(ui.dim(trf("Glint %s · free, all of it · no internet permission", SettingsActions.versionName(a)), 12f)
+        groups.addView(s)
+        groups.addView(ui.dim(trf("Glint %s · free, all of it · no internet permission", SettingsActions.versionName(a)), 12f)
             .apply { gravity = Gravity.CENTER }, lin(top = dp(20)))
         refresh()
     }
@@ -185,8 +239,11 @@ class SettingsTab(private val a: Page) {
         set("look", if (look.isEmpty()) tr("Straight, always the same strength") else
             look.joinToString(" · ").replaceFirstChar { it.uppercase(L.locale()) })
 
+        set("modes", Modes.active()?.let { trf("%s is on", it.name) } ?: Modes.all().size.let { n ->
+            if (n == 0) tr("Pick which glows light at work, home or night") else trf(if (n == 1) "%d mode" else "%d modes", n) })
+
         val q = ArrayList<String>()
-        if (Prefs.quietHours) q.add(SettingsActions.timeLabel(a, Prefs.quietStart) + "–" + SettingsActions.timeLabel(a, Prefs.quietEnd))
+        if (Prefs.quietHours) q.add(if (Prefs.quietWeek.isNotEmpty()) tr("different times each day") else SettingsActions.timeLabel(a, Prefs.quietStart) + "–" + SettingsActions.timeLabel(a, Prefs.quietEnd))
         val apps = Prefs.quietApps.count { Apps.installed(it) }
         if (apps > 0) q.add(trf(if (apps == 1) "%d app" else "%d apps", apps))
         if (Prefs.nightDim && Prefs.quietHours) q.add(tr("dim at night"))
@@ -208,7 +265,8 @@ class SettingsTab(private val a: Page) {
 
         set("templates", SettingsActions.templatesSummary().ifEmpty { tr("None") })
         set("history", tr(if (Prefs.historyOn) "On · kept on this phone only" else "Off · nothing is kept"))
-        set("backup", tr("Save or bring back your setup"))
+        if (AutoBackup.on && AutoBackup.failed()) set("backup", tr("The weekly backup didn't work · tap to fix"), warn = true)
+        else set("backup", tr(if (AutoBackup.on) "Weekly backup is on" else "Save or bring back your setup"))
         set("diagnostics", tr("Recent app events, saved to a file"))
         val acc = ArrayList<String>()
         acc.add(when (Prefs.theme) { Theme.LIGHT -> tr("light"); Theme.DARK -> tr("dark"); else -> tr("theme follows the phone") })
@@ -232,6 +290,19 @@ object SettingsActions {
         runCatching { c.packageManager.getPackageInfo(c.packageName, 0).versionName }.getOrNull() ?: ""
 
     fun clockAt(c: Context, at: Long): String = android.text.format.DateFormat.getTimeFormat(c).format(java.util.Date(at))
+
+    /** "14:30" for the next day or so, "Mon 08:00" within a week, "6 Jan" after that. */
+    fun whenAt(c: Context, at: Long, now: Long = System.currentTimeMillis()): String {
+        fun day(t: Long) = java.util.Calendar.getInstance().apply { timeInMillis = t }.let {
+            it.get(java.util.Calendar.YEAR) * 1000 + it.get(java.util.Calendar.DAY_OF_YEAR)
+        }
+        fun f(p: String) = java.text.SimpleDateFormat(p, L.locale()).format(java.util.Date(at))
+        return when {
+            day(at) == day(now) || at - now < 14 * 3_600_000L -> clockAt(c, at)
+            at - now < 6 * 86_400_000L -> f("EEE") + " " + clockAt(c, at)
+            else -> f("EEE d MMM")
+        }
+    }
 
     fun timeLabel(c: Context, minute: Int): String {
         val cal = java.util.Calendar.getInstance().apply {
@@ -303,18 +374,7 @@ class SettingsActivity : Page() {
         super.onCreate(savedInstanceState)
         key = intent.getStringExtra(EXTRA) ?: "opening"
         val root = ui.vbox()
-        val title = when (key) {
-            "show" -> "What glows show"
-            "look" -> "How glows look"
-            "quiet" -> "Quiet"
-            "lock" -> "Lock screen & screen off"
-            "battery" -> "Battery"
-            "history" -> "History"
-            "backup" -> "Backup & restore"
-            "diagnostics" -> "Diagnostic log"
-            "access" -> "Display & accessibility"
-            else -> "Opening & reading"
-        }
+        val title = title(key) ?: "Opening & reading"
         root.addView(ui.back(this, title = tr(title), size = 26f))
         when (key) {
             "show" -> show(root)
@@ -328,7 +388,27 @@ class SettingsActivity : Page() {
             "access" -> access(root)
             else -> opening(root)
         }
-        scaffold(root)
+        val sv = scaffold(root)
+        if (savedInstanceState == null) intent.getStringExtra(FIND)?.let { f -> sv.post { point(sv, root, tr(f)) } }
+    }
+
+    /** Scrolls to the setting a search was for, and blinks it once. */
+    private fun point(sv: android.widget.ScrollView, root: View, title: String) {
+        fun look(v: View): View? {
+            if (v is TextView && v.text?.toString() == title && v.isShown) return v
+            if (v is android.view.ViewGroup) for (i in 0 until v.childCount) look(v.getChildAt(i))?.let { return it }
+            return null
+        }
+        // skip the page's own heading, which can have the same words
+        val hit = (root as android.view.ViewGroup).let { r -> (1 until r.childCount).firstNotNullOfOrNull { look(r.getChildAt(it)) } } ?: return
+        val r = android.graphics.Rect()
+        hit.getDrawingRect(r)
+        sv.offsetDescendantRectToMyCoords(hit, r)
+        sv.smoothScrollTo(0, (r.top - sv.height / 3).coerceAtLeast(0))
+        val row = hit.parent?.parent as? View ?: hit
+        if (!Prefs.reduceMotion) row.postDelayed({
+            android.animation.ObjectAnimator.ofFloat(row, "alpha", 1f, 0.35f, 1f).setDuration(700).start()
+        }, 250)
     }
 
     override fun onResume() {
@@ -403,6 +483,14 @@ class SettingsActivity : Page() {
             "The bottom edge shows the battery level for a few seconds when you plug in.",
             "Nothing shows when you plug in.",
             { Prefs.chargeGlow }, { Prefs.chargeGlow = it }))
+        more.add(toggleItem(R.drawable.lc_battery_low, "Low battery",
+            "The bottom edge turns red once when the battery falls to 15%.",
+            "Glint says nothing when the battery runs low.",
+            { Prefs.lowGlow }, { Prefs.lowGlow = it }))
+        more.add(toggleItem(R.drawable.lc_circle_check, "Fully charged",
+            "A green light when charging finishes. If the screen is off, it shows when you next look.",
+            "Glint says nothing when charging finishes.",
+            { Prefs.fullGlow }, { Prefs.fullGlow = it }))
         root.addView(more, lin(top = dp(14)))
         val fix = {
             val pkg = Calls.phoneApp(this)
@@ -507,7 +595,7 @@ class SettingsActivity : Page() {
                     GlowController.pauseUntil(System.currentTimeMillis() + 3600_000L); pauseText()
                 }, lin(0, WRAP, 1f, end = dp(6)))
                 pause.addView(ui.button("Until morning", primary = false, iconRes = R.drawable.lc_moon) {
-                    GlowController.pauseUntil(Rules.nextMorning()); pauseText()
+                    GlowController.pauseUntil(Rules.morning()); pauseText()
                 }, lin(0, WRAP, 1f, start = dp(6)))
             }
         }
@@ -528,12 +616,27 @@ class SettingsActivity : Page() {
         val endV = ui.text(SettingsActions.timeLabel(this, Prefs.quietEnd), 14f, C.DIM, F.medium)
         val startRow = ui.item(R.drawable.lc_clock, "Starts", null, startV) { pickTime(true) { startV.text = it; timeline.describe() } }
         val endRow = ui.item(R.drawable.lc_clock, "Ends", null, endV) { pickTime(false) { endV.text = it; timeline.describe() } }
-        fun show(v: Boolean) { startRow.visibility = if (v) View.VISIBLE else View.GONE; endRow.visibility = startRow.visibility; c.tidyDividers() }
+        val (days, paintDays) = quietDays { timeline.describe() }
+        lateinit var daily: View
+        fun show(v: Boolean) {
+            val each = Prefs.quietWeek.isNotEmpty()
+            startRow.visibility = if (v && !each) View.VISIBLE else View.GONE; endRow.visibility = startRow.visibility
+            daily.visibility = if (v) View.VISIBLE else View.GONE
+            days.visibility = if (v && each) View.VISIBLE else View.GONE
+            c.tidyDividers()
+        }
+        daily = toggleItem(R.drawable.lc_calendar, "Different times each day",
+            "Each night has its own times, and belongs to the day it starts on. Tap one to change it.",
+            "Every day has the same quiet hours.",
+            read = { Prefs.quietWeek.isNotEmpty() }, write = {
+                Prefs.quietWeek = if (it) QuietWeek.toText(List(7) { QuietWeek.Night(Prefs.quietStart, Prefs.quietEnd).takeIf { n -> n.start != n.end } }) else ""
+                paintDays(); show(true); timeline.describe()
+            })
         c.add(toggleItem(R.drawable.lc_moon, "Quiet hours",
             "Glows still light up, but the screen stays dark and panels don't open.",
             "Any glow can wake the screen and open its panel.",
             read = { Prefs.quietHours }, write = { Prefs.quietHours = it; show(it); timeline.describe() }))
-        c.add(startRow); c.add(endRow)
+        c.add(startRow); c.add(endRow); c.add(daily); c.add(days)
         show(Prefs.quietHours)
 
         val appsTrail = ui.text("", 14f, C.TEXT, F.medium).apply { setPadding(dp(10), 0, dp(4), 0) }
@@ -554,6 +657,20 @@ class SettingsActivity : Page() {
             }
         }
         root.addView(c)
+
+        root.addView(ui.section("When morning starts"))
+        val mc = ui.card()
+        fun morningRow(title: String, read: () -> Int, write: (Int) -> Unit) {
+            val v = ui.text(SettingsActions.timeLabel(this, read()), 14f, C.DIM, F.medium)
+            mc.add(ui.item(R.drawable.lc_alarm, title, null, v) {
+                Dialogs.timePicker(this, { _, h, m -> write(h * 60 + m); v.text = SettingsActions.timeLabel(this, h * 60 + m) },
+                    read() / 60, read() % 60, android.text.format.DateFormat.is24HourFormat(this)).show()
+            })
+        }
+        morningRow("Weekday mornings", { Prefs.morning }) { Prefs.morning = it }
+        morningRow("Weekend mornings", { Prefs.morningWeekend }) { Prefs.morningWeekend = it }
+        root.addView(mc)
+        root.addView(ui.dim("This is when “Until morning” ends, wherever you choose it.", 13f), lin(top = dp(10), start = dp(4)))
 
         root.addView(ui.section("Gentler"))
         val g = ui.card()
@@ -739,7 +856,18 @@ class SettingsActivity : Page() {
             }))
         c.add(week)
         show(Prefs.historyOn)
+        val darkRow = ui.item(R.drawable.lc_info, "What didn't glow", " ", ui.chevron()) {
+            startActivity(HistoryActivity.intent(this, HistoryActivity.DARK))
+        }
+        val darkSub: TextView? = darkRow.findViewWithTag("sub")
+        c.add(darkRow)
         refreshers.add {
+            val n = Misses.all().size
+            darkSub?.text = when (n) {
+                0 -> tr("Nothing has stayed dark")
+                1 -> tr("1 message stayed dark. See why.")
+                else -> trf("%d messages stayed dark. See why.", n)
+            }
             if (Prefs.historyOn) History.weekSummary(this) { t ->
                 if (!isFinishing && !isDestroyed) weekSub?.text = t ?: tr("Nothing this week")
             }
@@ -769,6 +897,53 @@ class SettingsActivity : Page() {
                 .show()
         })
         root.addView(bk, lin(top = dp(12)))
+
+        root.addView(ui.section("Automatic"))
+        val auto = ui.card()
+        val weekly = Toggle(this).apply { desc = tr("Weekly backup"); showState(AutoBackup.on) }
+        val weeklyRow = ui.item(R.drawable.lc_calendar, "Weekly backup", " ", weekly) { weekly.performClick() }
+        val weeklySub: TextView? = weeklyRow.findViewWithTag("sub")
+        val folderSub: TextView?
+        val folderRow = ui.item(R.drawable.lc_download, "Folder", " ", ui.chevron()) { chooseFolder() }
+        folderSub = folderRow.findViewWithTag("sub")
+        val nowRow = ui.item(R.drawable.lc_check, "Back up now", "Saves one to the folder straight away.", ui.chevron()) {
+            val wait = busy("Saving backup…")
+            AutoBackup.run(this) { ok ->
+                wait.dismiss()
+                toast(tr(if (ok) "Backup saved" else "Couldn't save the backup"))
+                refreshers.forEach { it() }
+            }
+        }
+        weekly.onChange = { if (it) chooseFolder() else { AutoBackup.stop(this); refreshers.forEach { r -> r() } } }
+        auto.add(weeklyRow); auto.add(folderRow); auto.add(nowRow)
+        val paint = {
+            val on = AutoBackup.on
+            weekly.showState(on)
+            folderRow.visibility = if (on) View.VISIBLE else View.GONE
+            nowRow.visibility = folderRow.visibility
+            folderSub?.text = AutoBackup.tree()?.let { ui.user(AutoBackup.folderName(it)) } ?: ""
+            val last = AutoBackup.lastAt()
+            weeklySub?.text = when {
+                !on -> tr("Once a week, to a folder you choose. The newest four are kept.")
+                AutoBackup.failed() -> tr("The last one didn't work. Choose the folder again.")
+                last > 0L -> trf("Last saved %s. The newest four are kept.", android.text.format.DateFormat.getMediumDateFormat(this).format(java.util.Date(last)))
+                else -> tr("The first one is on its way.")
+            }
+            weeklySub?.setTextColor(if (on && AutoBackup.failed()) C.WARN else C.DIM)
+            auto.tidyDividers()
+        }
+        refreshers.add(paint)
+        paint()
+        root.addView(auto)
+        root.addView(ui.dim("Pick a folder that another app keeps in the cloud if you want a copy off this phone. Glint itself has no internet access.", 13f),
+            lin(top = dp(10), start = dp(4), end = dp(4)))
+    }
+
+    private fun chooseFolder() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or
+            Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        @Suppress("DEPRECATION")
+        runCatching { startActivityForResult(i, REQ_FOLDER) }.onFailure { toast(tr("This phone has no folder picker.")); refreshers.forEach { it() } }
     }
 
     private fun diagnostics(root: LinearLayout) {
@@ -788,6 +963,14 @@ class SettingsActivity : Page() {
         val uri = data?.data
         if (resultCode != RESULT_OK || uri == null) return
         when (requestCode) {
+            REQ_FOLDER -> {
+                AutoBackup.choose(this, uri)
+                AutoBackup.run(this) { ok ->
+                    toast(tr(if (ok) "Backup saved" else "Couldn't save the backup"))
+                    if (!isFinishing && !isDestroyed) refreshers.forEach { it() }
+                }
+                refreshers.forEach { it() }
+            }
             REQ_BACKUP -> {
                 val wait = busy("Saving backup…")
                 Backup.write(this, uri) { ok ->
@@ -856,6 +1039,8 @@ class SettingsActivity : Page() {
         GlowController.refit()
         GlowController.lockChanged()
         CornerController.rebuild()
+        // its hours and modes decide what may light from here on
+        GlowController.moment()
         EdgeListener.rescan()
         toast(if (r.missingApps > 0) trf("Restored %1\$d glows. %2\$d of their apps aren't on this phone yet.", r.glows, r.missingApps)
               else trf("Restored %d glows", r.glows))
@@ -881,6 +1066,23 @@ class SettingsActivity : Page() {
         private const val EXTRA = "page"
         private const val REQ_BACKUP = 41
         private const val REQ_RESTORE = 42
+        private const val REQ_FOLDER = 44
+        /** The title of a setting to scroll to. */
+        const val FIND = "find"
+        /** A page's heading, or null for places that aren't one of these pages. */
+        fun title(key: String): String? = when (key) {
+            "opening" -> "Opening & reading"
+            "show" -> "What glows show"
+            "look" -> "How glows look"
+            "quiet" -> "Quiet"
+            "lock" -> "Lock screen & screen off"
+            "battery" -> "Battery"
+            "history" -> "History"
+            "backup" -> "Backup & restore"
+            "diagnostics" -> "Diagnostic log"
+            "access" -> "Display & accessibility"
+            else -> null
+        }
         internal const val REQ_DIAGNOSTICS = 43
         fun intent(c: Context, key: String) = Intent(c, SettingsActivity::class.java).putExtra(EXTRA, key)
     }

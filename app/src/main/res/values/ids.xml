@@ -2,4 +2,7 @@
 <resources>
     <!-- Custom screen-reader action on a corner tile: turn the corner on or off. -->
     <item name="glint_toggle_corner" type="id" />
+    <!-- Custom screen-reader actions on the order page: move a glow without dragging. -->
+    <item name="glint_move_up" type="id" />
+    <item name="glint_move_down" type="id" />
 </resources>

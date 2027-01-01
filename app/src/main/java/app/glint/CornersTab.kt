@@ -653,7 +653,7 @@ class CornersTab(private val a: Page) {
         val actions = ArrayList<() -> Unit>()
         labels.add(tr("Pause for 15 minutes")); actions.add { CornerPrefs.pauseUntil(System.currentTimeMillis() + 15 * 60_000L) }
         labels.add(tr("Pause for 1 hour")); actions.add { CornerPrefs.pauseUntil(System.currentTimeMillis() + 60 * 60_000L) }
-        labels.add(tr("Until morning")); actions.add { CornerPrefs.pauseUntil(Rules.nextMorning()) }
+        labels.add(tr("Until morning")); actions.add { CornerPrefs.pauseUntil(Rules.morning()) }
         labels.add(tr("Until next unlock")); actions.add { CornerPrefs.pauseUntil(CornerPrefs.PAUSE_UNLOCK) }
         labels.add(tr("Until I resume")); actions.add { CornerPrefs.pauseUntil(0L) }
         Dialogs.builder(a)

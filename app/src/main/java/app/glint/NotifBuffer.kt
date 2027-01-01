@@ -179,6 +179,20 @@ object NotifBuffer {
     @Synchronized
     fun unreadCount(glowId: String): Int = buf[glowId]?.sumOf { it.unread } ?: 0
 
+    /**
+     * What an open panel is showing, so it is rebuilt when any of it changes: a new message in the same
+     * chat, a photo that finished loading, or an undo that ran out. Progress counts in steps of 5%, and
+     * neither it nor the undo disturbs a reply being typed.
+     */
+    fun shown(rows: List<Row>, typing: Boolean, undo: Int, photo: (String) -> String? = ::imageSource): List<String> =
+        rows.map { r ->
+            r.key + when {
+                r.fill == null -> ":" + listOf(r.title, r.text, r.thread, r.earlier, photo(r.key)).hashCode()
+                typing -> ""
+                else -> ":" + r.fill.percent() / 5
+            }
+        } + if (undo > 0 && !typing) listOf("undo $undo") else emptyList()
+
     /** One app's slice of a panel: rows shown individually, plus those collapsed behind a count. */
     data class Slot(val visible: List<Row>, val stacked: List<Row>)
 

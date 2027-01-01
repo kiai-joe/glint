@@ -19,7 +19,12 @@ class EditActivity : Page() {
     companion object {
         /** The tab last open, kept across a recreate. */
         private var savedTab = 0
-        fun intent(c: Context, id: String) = Intent(c, EditActivity::class.java).putExtra("id", id)
+        const val LOOK = 0
+        const val BEHAVIOUR = 1
+        const val FILTERS = 2
+        /** @param tab the tab to open on; left out, the one last used */
+        fun intent(c: Context, id: String, tab: Int = -1) =
+            Intent(c, EditActivity::class.java).putExtra("id", id).putExtra("tab", tab)
     }
 
     private lateinit var g: Glow
@@ -46,10 +51,12 @@ class EditActivity : Page() {
     private lateinit var speed: Triple<View, Slider, TextView>
     private lateinit var power: Triple<View, Slider, TextView>
     private var snoozeState: (() -> Unit)? = null
+    private var mutesBox: LinearLayout? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         g = Store.get(intent.getStringExtra("id")) ?: run { finish(); return }
+        if (savedInstanceState == null) intent.getIntExtra("tab", -1).let { if (it >= 0) savedTab = it }
         build()
     }
 
@@ -64,6 +71,7 @@ class EditActivity : Page() {
         if (g.animation != shownAnim) { fillAnims(); paintCards() }
         fillPeople()
         snoozeState?.invoke()
+        fillMutes()
         phone.invalidate()
         // contact access may have been switched off in Settings meanwhile
         starredSub?.text = starredText()
@@ -246,6 +254,8 @@ class EditActivity : Page() {
         mutedSub = mutedRow.findViewWithTag("sub")
         filters.add(mutedRow)
         filt.addView(filters)
+        mutesBox = ui.vbox().also { filt.addView(it) }
+        fillMutes()
 
         // shape
         look.addView(ui.section("Shape"))
@@ -257,6 +267,10 @@ class EditActivity : Page() {
         shape.add(slider("Thickness", 2, 16, g.thickness, " dp") { g.thickness = it }.first)
         shape.add(slider("Bloom", 0, 40, g.bloom, " dp") { g.bloom = it }.first)
         look.addView(shape)
+        if (Store.all().size > 1) look.addView(ui.button("Copy this look to other glows", primary = false, iconRes = R.drawable.lc_copy) {
+            commit()
+            startActivity(CopyLookActivity.intent(this, g.id))
+        }, lin(top = dp(12)))
 
         // banners
         behave.addView(ui.section("Only on the edge"))
@@ -321,6 +335,21 @@ class EditActivity : Page() {
             t.isSelected = on
             t.contentDescription = trf("%1\$s, tab %2\$d of %3\$d", t.text, k + 1, tabItems.size) + if (on) ", " + tr("selected") else ""
         }
+    }
+
+    /** Chats muted from the panel, each with a way to end it early. */
+    private fun fillMutes() {
+        val box = mutesBox ?: return
+        box.removeAllViews()
+        val mutes = ChatMutes.of(g.id)
+        if (mutes.isEmpty()) return
+        box.addView(ui.section("Muted chats"))
+        val card = ui.card()
+        for (m in mutes) card.add(ui.item(R.drawable.lc_volume_off, ui.user(m.name),
+            ui.user(trf("Until %s. Tap to unmute.", SettingsActions.whenAt(this, m.until)))) {
+            ChatMutes.end(g.id, m.name); Haptics.click(this); fillMutes(); EdgeListener.rescan()
+        })
+        box.addView(card)
     }
 
     private fun fillPeople() {

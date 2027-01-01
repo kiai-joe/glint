@@ -46,6 +46,9 @@ class MainActivity : Page() {
     private lateinit var litRow: LinearLayout
     private lateinit var litCount: TextView
     private lateinit var appsHead: LinearLayout
+    private lateinit var modesBox: LinearLayout
+    private var modesShown: String? = null
+    private lateinit var holdHint: View
     private lateinit var appsCard: Card
     /** The warning the person waved away with "Not now"; it comes back next time Glint opens. */
     private var dismissed: Health.Kind? = null
@@ -77,6 +80,7 @@ class MainActivity : Page() {
         GlowController.addListener(changed)
         Corners.addListener(changed)
         CornerController.rebuild()
+        runCatching { Shortcuts.sync(this) }
         refresh()
     }
 
@@ -124,11 +128,17 @@ class MainActivity : Page() {
         })
         root.addView(litBox)
 
+        // modes: which glows light
+        modesBox = ui.vbox()
+        root.addView(modesBox)
+
         // apps
         appsHead = ui.vbox()
         root.addView(appsHead)
         appsCard = ui.card()
         root.addView(appsCard)
+        holdHint = ui.dim("Press and hold a glow to move it, snooze it or copy its look.", 13f)
+        root.addView(holdHint, lin(top = dp(10), start = dp(4), end = dp(4)))
         emptyBox = ui.vbox()
         root.addView(emptyBox, lin(top = dp(18)))
         val actions = ui.hbox()
@@ -268,9 +278,58 @@ class MainActivity : Page() {
         appsHead.addView(ui.section(if (glows.isEmpty()) "Apps" else trf("Apps · %d", glows.size), "Add", R.drawable.lc_plus) {
             startActivity(Intent(this, PickerActivity::class.java))
         })
+        paintModes(glows)
         appsCard.clearRows()
         appsCard.visibility = if (glows.isEmpty()) View.GONE else View.VISIBLE
+        holdHint.visibility = if (glows.size > 1) View.VISIBLE else View.GONE
         for (g in glows) appsCard.add(appRow(g))
+    }
+
+    /** All, Work, Home…: one tap chooses which glows light. */
+    private fun paintModes(glows: List<Glow>) {
+        val modes = Modes.all()
+        // every new message refreshes this tab: leave the row, and where it was scrolled to, alone
+        val now = "${Prefs.modes}|${Modes.active()?.id}|${glows.size < 2}"
+        if (now == modesShown) return
+        modesShown = now
+        modesBox.removeAllViews()
+        if (glows.size < 2 && modes.isEmpty()) return
+        val on = Modes.active()?.id
+        modesBox.addView(ui.section("Mode", if (modes.isEmpty()) "Add a mode" else "Edit", if (modes.isEmpty()) R.drawable.lc_plus else R.drawable.lc_pencil) {
+            startActivity(Intent(this, ModesActivity::class.java))
+        })
+        if (modes.isEmpty()) {
+            modesBox.addView(ui.dim("Light only the glows you want at work, at home or asleep.", 13.5f), lin(start = dp(4), end = dp(4)))
+            return
+        }
+        val row = ui.hbox()
+        for ((id, name) in listOf<Pair<String?, String>>(null to tr("All glows")) + modes.map { it.id to it.name }) {
+            row.addView(ui.pill("", id == on).apply {
+                // a mode's name is the user's own word
+                text = ui.user(name); isSelected = id == on
+                contentDescription = name + if (id == on) ", " + tr("selected") else ""
+                setOnClickListener { if (id != on) { Haptics.click(context); Modes.use(context, id) } }
+            }, lin(WRAP, dp(46), end = dp(8)))
+        }
+        modesBox.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) })
+    }
+
+    /** Held on the Glows tab: the things done to a glow most often. */
+    private fun glowMenu(g: Glow) {
+        val glows = Store.all()
+        val items = ArrayList<Pair<String, () -> Unit>>()
+        if (glows.firstOrNull()?.id != g.id) items.add(tr("Move to the top") to {
+            Store.reorder(moved(glows.map { it.id }, glows.indexOfFirst { it.id == g.id }, 0))
+        })
+        if (glows.size > 1) items.add(tr("Change the order") to { startActivity(Intent(this, OrderActivity::class.java)) })
+        if (Snoozes.until(g.id) > 0L) items.add(tr("End the snooze") to { GlowController.endSnooze(g.id) })
+        else for ((label, until) in GlowController.snoozeChoices()) items.add(trf("Snooze: %s", label) to {
+            GlowController.snooze(g.id, until); GlowController.changed()
+        })
+        if (glows.size > 1) items.add(tr("Copy this look to other glows") to { startActivity(CopyLookActivity.intent(this, g.id)) })
+        Dialogs.builder(this).setTitle(g.label)
+            .setItems(items.map { it.first }.toTypedArray()) { d, i -> d.dismiss(); items[i].second() }
+            .setNegativeButton(tr("Cancel"), null).show()
     }
 
     /** "Lock-screen glows are off" style card: icon, what's wrong, and a way to fix it. */
@@ -330,6 +389,6 @@ class MainActivity : Page() {
         trail.addView(t)
         return ui.item(null, ui.user(g.label), sub, trail, leading = ui.icon(g.pkgs.first(), 40)) {
             startActivity(EditActivity.intent(this, g.id))
-        }
+        }.apply { setOnLongClickListener { Haptics.click(context); glowMenu(g); true } }
     }
 }

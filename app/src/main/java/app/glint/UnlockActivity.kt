@@ -52,8 +52,10 @@ class UnlockActivity : Activity() {
         super.onCreate(savedInstanceState)
         showing = true
         LockAccess.cancel(this)
-        if (Build.VERSION.SDK_INT >= 27) setShowWhenLocked(true)
-        else @Suppress("DEPRECATION") window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
+        // Ask Android to show the unlock prompt without showing this activity over the lock screen:
+        // showWhenLocked would occlude the prompt and cancel our request on Android 16.
+        @Suppress("DEPRECATION")
+        window.addFlags(WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD)
         if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }

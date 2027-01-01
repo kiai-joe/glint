@@ -488,6 +488,10 @@ object Corners {
         else -> Tool.of(g.removePrefix("tool:"))?.title ?: "Nothing"
     }
 
+    /** From every opening of an app, oldest first, the apps by when each was last used, newest first. */
+    internal fun lastUsed(openings: List<String>, limit: Int, wanted: (String) -> Boolean): List<String> =
+        openings.asReversed().asSequence().distinct().filter(wanted).take(limit).toList()
+
     /** Hint line colours: gold, warm white, grey, teal. */
     val HINT_COLORS = intArrayOf(0xFFF6C66E.toInt(), 0xFFEFEDE6.toInt(), 0xFF8C8C93.toInt(), 0xFF3FD8C4.toInt())
 }
